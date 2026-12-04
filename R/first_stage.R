@@ -240,13 +240,17 @@ second_stage_params <- function(base, args) {
 #'   with the columns `target`, the cohort columns, the period column, and
 #'   `w`. The weights apply to the cells after the second stage. A weight on
 #'   a cell before the first event of its cohort has no effect: that cell is
-#'   zero by no anticipation.
+#'   zero by no anticipation. A weight on a cell that is not estimable alone
+#'   is valid if the weighted sum of the target is estimable under the effect
+#'   model.
 #' @param w_mean an optional data.table with the same columns, and the
 #'   covariate columns of the call: the weight of each target on a mean of
 #'   the first stage.
 #' @return with `w_cell` or `w_mean`, a data.table with `target`, `estimate`,
 #'   and `se`, with the covariance matrix of the targets as the attribute
 #'   `vcov`. Else the estimates of `result_type`, as `fastdid()` returns them.
+#'   A target that is not estimable is `NA`, with a warning that names the
+#'   cohorts that have no comparison.
 #' @export
 double_did <- function(fs, ..., w_cell = NULL, w_mean = NULL) {
   check_arg(w_cell, w_mean, "NULL data.frame")
@@ -271,23 +275,43 @@ run_double_did <- function(fs, p, w_cell = NULL, w_mean = NULL) {
   lin <- list()
   es_weight <- NULL
   effect_diag <- NULL
+  ms <- list(cells = cells[0], design = NULL)
   if (p$event_specific && !allNA(p$cohortvar2)) {
     ss <- second_stage(fs, p)
     cells <- ss$cells # some gt may not have an identified effect (ex: g1 == g2)
     att <- ss$att
     es_weight <- ss$weight
     effect_diag <- ss$diag
+    ms <- list(cells = ss$missing, design = ss$miss)
     lin <- lin_compose(lin, ss$weight, ss$cc)
   }
   if (!is.null(w_cell) || !is.null(w_mean)) {
-    return(custom_targets(fs, cells, att, lin, p, w_cell, w_mean))
+    return(custom_targets(fs, cells, att, lin, p, w_cell, w_mean, ms))
   }
 
-  agg_sch <- get_agg_sch(cells, p)
-  agg_att <- agg_sch$agg_weights %*% att
+  agg_sch <- get_agg_sch(cells, p, ms$cells)
+  imp <- impute_targets(agg_sch$miss_weights, ms, fs, p)
+  labels <- target_labels(agg_sch$targets, p, fs$time_info)
+  # a target with no estimable cell has no cohort to average, so it stays NA
+  kept_share <- rowSums(agg_sch$agg_weights)
+  restrict <- imp$fail & kept_share > 0 & !p$exper$fixed_target
+  agg_sch$agg_weights[restrict, ] <- agg_sch$agg_weights[restrict, , drop = FALSE] / kept_share[restrict]
+  imp$fail <- imp$fail & !restrict
+  warn_targets(restrict, agg_sch$miss_weights, ms$cells, labels, fs, "share",
+               "summaries leave out a cohort that has no comparison, so their cohorts differ from the other summaries")
+  warn_targets(imp$fail, agg_sch$miss_weights, ms$cells, labels, fs, "share", na_target_text())
+  if (all(imp$fail)) stop("no target is estimable: each one needs a cohort that has no comparison.")
+  if (any(imp$sum_only)) {
+    warning(sum(imp$sum_only), " summaries are estimable only as a sum of their cells. ",
+            "the standard errors of these summaries hold the cohort shares fixed.")
+  }
+  agg_att <- as.vector(agg_sch$agg_weights %*% att + imp$extra %*% fs$att)
   cc <- get_weight_influence(att, agg_sch$group_time, agg_sch$agg_weights, fs, p)
+  cc[, imp$sum_only] <- 0
   lin <- lin_compose(lin, agg_sch$agg_weights, cc)
-  s <- lin_se(fs, lin, p)
+  lin$W <- lin$W + imp$extra
+  s <- lin_se_ok(fs, lin, p, !imp$fail)
+  agg_att[imp$fail] <- NA
 
   result <- data.table(agg_sch$targets, agg_att, s$se)
   names(result) <- c("target", "att", "se")
@@ -300,17 +324,99 @@ run_double_did <- function(fs, p, w_cell = NULL, w_mean = NULL) {
               es_weight = es_weight, effect_diag = effect_diag))
 }
 
+# the targets that need a cell that is not estimable alone ---------------------------
+
+#' Test each target that has a weight on a cell that is not estimable alone.
+#'
+#' @param Wmiss the weights of the targets on the cells of `ms$cells`.
+#' @param ms the cells that are not estimable alone, and their design.
+#' @return a list: `extra`, the weights of the first-stage cells that give the
+#'   missing part of each target, `fail`, the targets that are not estimable,
+#'   and `sum_only`, the targets that are estimable only as a sum.
+#' @noRd
+impute_targets <- function(Wmiss, ms, fs, p) {
+  J <- nrow(Wmiss)
+  K <- nrow(fs$cells)
+  out <- list(extra = matrix(0, J, K), fail = logical(J), sum_only = logical(J))
+  for (j in which(rowSums(Wmiss != 0) > 0)) {
+    i <- which(Wmiss[j, ] != 0)
+    # the parallel second stage has no design, so a sum of its cells has no test
+    w <- if (is.null(ms$design)) NULL else impute_sum(ms$design, ms$cells[i], Wmiss[j, i], K, p$exper$effect_tol)
+    if (is.null(w)) {
+      out$fail[j] <- TRUE
+    } else {
+      out$extra[j, ] <- w
+      out$sum_only[j] <- TRUE
+    }
+  }
+  return(out)
+}
+
+#' The start of the warning about the targets that are NA.
+#' @noRd
+na_target_text <- function() {
+  return("target(s) are not estimable and are NA, because a cohort has no comparison")
+}
+
+#' Warn once about the targets in `flag`, with their cohorts that have no comparison.
+#' @noRd
+warn_targets <- function(flag, Wmiss, miss_cells, labels, fs, weight_name, text) {
+  if (!any(flag)) return(invisible(NULL))
+  cohort <- data_keys(miss_cells$G, 1L, fs$cohortvar, fs$timevar, fs$time_info)[, fs$cohortvar, with = FALSE]
+  cohort <- do.call(paste, c(unname(as.list(cohort)), list(sep = "-")))
+  failed <- which(flag)
+  detail <- vapply(utils::head(failed, 10), function(j) {
+    w <- rowsum(Wmiss[j, ], cohort)[, 1]
+    w <- w[w != 0]
+    paste0(labels[j], " (", paste0("cohort ", names(w), ", ", weight_name, " ", signif(w, 3), collapse = "; "), ")")
+  }, character(1))
+  more <- if (length(failed) > 10) paste0(", and ", length(failed) - 10, " more") else ""
+  warning(length(failed), " of ", length(labels), " ", text, ": ", paste(detail, collapse = ", "), more, ".")
+  return(invisible(NULL))
+}
+
+#' The label of each target on the scale of the data.
+#' @noRd
+target_labels <- function(targets, p, t) {
+  stub <- data.table(target = targets, att = 0, se = 0, outcome = "", att_ciub = 0, att_cilb = 0)
+  out <- convert_targets(stub, p, t)[seq_along(targets)]
+  keys <- setdiff(names(out), c("att", "se", "outcome", "att_ciub", "att_cilb"))
+  parts <- lapply(keys, \(k) paste(k, out[[k]]))
+  return(do.call(paste, c(parts, list(sep = " "))))
+}
+
+#' The standard errors of the targets in `ok`, and NA for the other targets.
+#' @noRd
+lin_se_ok <- function(fs, lin, p, ok) {
+  if (all(ok)) return(lin_se(fs, lin, p))
+  sub <- list(W = lin$W[ok, , drop = FALSE],
+              Wm = if (is.null(lin$Wm)) NULL else lin$Wm[ok, , drop = FALSE],
+              cc = if (is.null(lin$cc)) NULL else lin$cc[, ok, drop = FALSE])
+  s <- lin_se(fs, sub, p)
+  J <- length(ok)
+  se <- rep(NA_real_, J)
+  se[ok] <- s$se
+  V <- matrix(NA_real_, J, J)
+  V[ok, ok] <- s$vcov
+  inf <- NULL
+  if (!is.null(s$inf)) {
+    inf <- matrix(NA_real_, nrow(s$inf), J)
+    inf[, ok] <- s$inf
+  }
+  return(list(se = se, crit_val = s$crit_val, inf = inf, vcov = V))
+}
+
 #' The targets of user weights on the cells and on the means.
 #' @noRd
-custom_targets <- function(fs, cells, att, lin, p, w_cell, w_mean) {
+custom_targets <- function(fs, cells, att, lin, p, w_cell, w_mean, ms) {
   evs <- fs$cohortvar
   tv <- fs$timevar
-  map <- function(w, keys, cols) {
+  map <- function(w, keys, cols, what) {
     miss <- setdiff(c("target", cols, "w"), names(w))
     if (length(miss)) stop("the weights need the columns ", paste(miss, collapse = ", "), ".")
     w <- merge(as.data.table(w)[, c("target", cols, "w"), with = FALSE], keys, by = cols,
                all.x = TRUE, sort = FALSE)
-    if (anyNA(w$pos)) stop(sum(is.na(w$pos)), " weights name an estimate that is not in the data.")
+    if (anyNA(w$pos)) stop(sum(is.na(w$pos)), " weights name ", what, ".")
     return(w)
   }
   targets <- unique(c(w_cell$target, w_mean$target))
@@ -322,7 +428,9 @@ custom_targets <- function(fs, cells, att, lin, p, w_cell, w_mean) {
     return(out)
   }
 
-  keys <- data_keys(cells$G, cells$time, evs, tv, fs$time_info)[, pos := .I]
+  # the cells that are not estimable alone come after the cells of the second stage
+  n_cell <- nrow(cells)
+  keys <- data_keys(c(cells$G, ms$cells$G), c(cells$time, ms$cells$time), evs, tv, fs$time_info)[, pos := .I]
   if (is.null(w_cell)) {
     wc <- keys[0, c(evs, tv), with = FALSE][, `:=`(target = character(0), w = numeric(0))]
   } else {
@@ -333,19 +441,28 @@ custom_targets <- function(fs, cells, att, lin, p, w_cell, w_mean) {
   bad <- merge(wc[, evs, with = FALSE], coh, by = evs, all.x = TRUE)[is.na(ok)]
   if (nrow(bad)) stop(nrow(bad), " weights name a cohort that is not in the data.")
   wc <- wc[wc[[tv]] >= do.call(pmin, unname(as.list(wc[, evs, with = FALSE])))]
-  Wt <- dense(map(wc, keys, c(evs, tv)), nrow(cells))
-  estimate <- as.vector(Wt %*% att)
+  Wall <- dense(map(wc, keys, c(evs, tv), paste("a cell that is not in the data, or a cell that holds no",
+                                                 "effect of the first event")), nrow(keys))
+  Wt <- Wall[, seq_len(n_cell), drop = FALSE]
+  Wmiss <- Wall[, -seq_len(n_cell), drop = FALSE]
+  imp <- impute_targets(Wmiss, ms, fs, p)
+  warn_targets(imp$fail, Wmiss, ms$cells, targets, fs, "weight", na_target_text())
+  if (all(imp$fail)) stop("no target is estimable: each one needs a cohort that has no comparison.")
+  estimate <- as.vector(Wt %*% att + imp$extra %*% fs$att)
   lin <- lin_compose(lin, Wt)
+  lin$W <- lin$W + imp$extra
 
   if (!is.null(w_mean)) {
     means <- fs$estimates[fs$estimates$kind == "mean"]
     if (!nrow(means)) stop("the first stage has no means: only the strata path has them.")
     mkeys <- means[, c(evs, tv, fs$covariatesvar), with = FALSE][, pos := .I]
-    Wm <- dense(map(w_mean, mkeys, c(evs, tv, fs$covariatesvar)), nrow(means))
+    Wm <- dense(map(w_mean, mkeys, c(evs, tv, fs$covariatesvar), "a mean that is not in the data"),
+                nrow(means))
     estimate <- estimate + as.vector(Wm %*% means$estimate)
     lin$Wm <- Wm
   }
-  s <- lin_se(fs, lin, p)
+  s <- lin_se_ok(fs, lin, p, !imp$fail)
+  estimate[imp$fail] <- NA
   V <- s$vcov
   dimnames(V) <- list(targets, targets)
   out <- data.table(target = targets, estimate = estimate, se = s$se)

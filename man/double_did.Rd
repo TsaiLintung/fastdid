@@ -21,7 +21,9 @@ stage.}
 with the columns `target`, the cohort columns, the period column, and
 `w`. The weights apply to the cells after the second stage. A weight on
 a cell before the first event of its cohort has no effect: that cell is
-zero by no anticipation.}
+zero by no anticipation. A weight on a cell that is not estimable alone
+is valid if the weighted sum of the target is estimable under the effect
+model.}
 
 \item{w_mean}{an optional data.table with the same columns, and the
 covariate columns of the call: the weight of each target on a mean of
@@ -31,6 +33,8 @@ the first stage.}
 with `w_cell` or `w_mean`, a data.table with `target`, `estimate`,
   and `se`, with the covariance matrix of the targets as the attribute
   `vcov`. Else the estimates of `result_type`, as `fastdid()` returns them.
+  A target that is not estimable is `NA`, with a warning that names the
+  cohorts that have no comparison.
 }
 \description{
 Runs the second stage of fastdid on a first stage, then the targets: the

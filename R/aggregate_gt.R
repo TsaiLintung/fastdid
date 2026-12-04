@@ -27,10 +27,20 @@ aggregate_gt <- function(fs_list, p) {
 
 #' Scheme for aggregation.
 #'
+#' The cohort shares of a target are normalized over all its cells, with the
+#' cells that are not estimable alone, so the cohorts of a target do not
+#' depend on the comparisons that the data holds.
+#'
 #' @param group_time the cell table, after the second stage when there is one.
-#' @return the targets, the weight of each cell in each target, and the table.
+#' @param missing the cells of the second stage that are not estimable alone.
+#' @return the targets, the weight of each cell in each target (`agg_weights`
+#'   for `group_time`, `miss_weights` for `missing`), and the table.
 #' @noRd
-get_agg_sch <- function(group_time, p) {
+get_agg_sch <- function(group_time, p, missing = NULL) {
+  n_cell <- nrow(group_time)
+  if (!is.null(missing) && nrow(missing) > 0) {
+    group_time <- rbind(group_time, missing[, names(group_time), with = FALSE])
+  }
   # choose the target based on aggregation type
   tg <- get_agg_targets(group_time, p)
   group_time <- tg$group_time
@@ -43,10 +53,12 @@ get_agg_sch <- function(group_time, p) {
     agg_weights[i, sel] <- group_time[sel, pg / sum(pg)]
   }
   group_time[, pg := NULL]
+  in_cell <- seq_len(nrow(group_time)) <= n_cell
   return(list(
-    agg_weights = agg_weights, # a matrix of each target and gt's weight in it
+    agg_weights = agg_weights[, in_cell, drop = FALSE], # a matrix of each target and gt's weight in it
+    miss_weights = agg_weights[, !in_cell, drop = FALSE],
     targets = targets,
-    group_time = group_time
+    group_time = group_time[in_cell]
   ))
 }
 

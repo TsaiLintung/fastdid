@@ -21,7 +21,9 @@
 #' @param att the first-stage estimates.
 #' @param fs the first stage, for the over-identification test.
 #' @return a list: `group_time` (the reported rows), `es_det_weight`,
-#'   `es_sto_weight` (zero), and `diag` (weights, cells, fit, overid).
+#'   `es_sto_weight` (zero), `missing` (the rows that are not estimable alone),
+#'   `miss` (their design rows and the fits), and `diag` (weights, cells, fit,
+#'   overid).
 #' @noRd
 get_effect_scheme <- function(cells, att, fs, p) {
   tab <- build_effect_table(cells, p)
@@ -29,11 +31,13 @@ get_effect_scheme <- function(cells, att, fs, p) {
 
   # the direct rows: a clean cell is the pure target effect, pre-periods included
   direct <- tab[clean1 == TRUE & is.finite(first)]
-  direct[, `:=`(event = 1L, e = t - first, component = "direct", estimable = TRUE, leverage = 0, e_gap = 0)]
+  direct[, `:=`(event = 1L, e = t - first, component = "direct", estimable = TRUE, leverage = 0, e_gap = 0,
+                xi = NA_integer_)]
   if (p$effect_fit %in% c("ordered", "state")) direct[, `:=`(level = L1, level_prev = 0)]
   rep_rows <- direct
   det <- unit_rows(direct[, cell], K)
   fits <- list()
+  xrows <- list()
 
   if (p$effect_kind != "unrestricted") {
     long <- switch(p$effect_fit,
@@ -81,6 +85,8 @@ get_effect_scheme <- function(cells, att, fs, p) {
         Xp[is.na(prev), ] <- 0
         Xt <- Xt - Xp
       }
+      tr[, xi := .I]
+      xrows[[comp]] <- Xt
 
       det_comp <- matrix(0, nrow(tr), K)
       est <- logical(nrow(tr))
@@ -105,32 +111,27 @@ get_effect_scheme <- function(cells, att, fs, p) {
     }
   }
 
-  return(finish_effect_scheme(rep_rows, det, tab, fits, p, att, fs))
+  return(finish_effect_scheme(rep_rows, det, tab, fits, xrows, p, att, fs))
 }
 
-#' Order the reported rows, drop the cells that are not estimable, and build
-#' the diagnostics.
+#' Order the reported rows, split the rows that are not estimable alone from
+#' them, and build the diagnostics.
 #' @noRd
-finish_effect_scheme <- function(rep_rows, det, tab, fits, p, att, fs) {
+finish_effect_scheme <- function(rep_rows, det, tab, fits, xrows, p, att, fs) {
   M <- 1L + length(p$cohortvar2)
   gcol <- paste0("G", seq_len(M))
   rep_rows[, ri := .I]
-  # a cohort treated and confounded in the same period is tried under both
-  # components; the target component wins when both are estimable
   rep_rows[, prio := match(component, c("direct", "target", "confound", "joint", "state"))]
-  setorder(rep_rows, cell, event, prio)
-  rep_rows[, keep := estimable & !duplicated(paste(cell, event, estimable))]
   do.call(setorderv, c(list(rep_rows), list(c("time", "mg", gcol, "event", "prio"))))
   det <- det[rep_rows[, ri], , drop = FALSE]
 
-  # a cohort treated and confounded in the same period has no clean cell, so
-  # only the other cells are worth a warning
-  surprise <- rep_rows[estimable == FALSE & G1 != gprime(G)]
-  if (nrow(surprise) > 0) {
-    warning(nrow(surprise), " cell(s) are not estimable under the effect model and are dropped. ",
-            "see `effect_diag$cells` with `full = TRUE`.")
+  # the effect of event 1 of a cohort with a confounding event in the same period is in no target
+  same <- rep_rows[, component != "direct" & event == 1L & first == gp]
+  message_same_period(tab[cell %in% rep_rows[same, cell], unique(G)], tab)
+  if (anyDuplicated(rep_rows[!same, paste(cell, event)])) {
+    stop("a cell has two rows for one event. please report this to the maintainer.")
   }
-  keep <- rep_rows[, keep]
+  keep <- rep_rows[, estimable & !same]
   if (!any(keep)) {
     stop("no cell is estimable under the effect model.")
   }
@@ -154,7 +155,22 @@ finish_effect_scheme <- function(rep_rows, det, tab, fits, p, att, fs) {
   out_cols <- c("G", "time", "pg", "mg", gcol, "event", "e", "component")
   if (!allNA(p$exper$event_level)) out_cols <- c(out_cols, "level", "level_prev")
   out <- rep_rows[keep, out_cols, with = FALSE]
-  return(list(group_time = out, es_det_weight = det_keep, es_sto_weight = det_keep * 0, diag = diag))
+  missing <- rep_rows[!estimable & !same, c(out_cols, "cell", "xi"), with = FALSE]
+  return(list(group_time = out, es_det_weight = det_keep, es_sto_weight = det_keep * 0, missing = missing,
+              miss = list(X = xrows, fits = fits), diag = diag))
+}
+
+#' Say how many cohorts are out of every target because the first event and a
+#' confounding event are in the same period.
+#' @noRd
+message_same_period <- function(cohorts, cells) {
+  if (length(cohorts) == 0) return(invisible(NULL))
+  sizes <- unique(cells[is.finite(G1), .(G, pg)])
+  share <- sizes[G %in% cohorts, sum(pg)] / sizes[, sum(pg)]
+  message(length(cohorts), " cohort(s) have the first event and a confounding event in the same period. ",
+          "the effects after the event of these cohorts are in no summary. ",
+          "their share of the treated units is ", signif(share, 3), ".")
+  return(invisible(NULL))
 }
 
 # cell features ----------------------------------------------------------------
@@ -384,6 +400,37 @@ is_estimable <- function(x, fit, tol) {
 #' @noRd
 impute_weights <- function(x, fit) {
   as.vector(crossprod(fit$pinv %*% x, t(fit$X) * rep(fit$w, each = ncol(fit$X))))
+}
+
+#' The weights of the first-stage cells in a weighted sum of rows that are not
+#' estimable alone.
+#'
+#' The sum is estimable when the weighted sum of the design rows of each
+#' component lies in the row space of its fit design.
+#'
+#' @param miss the design rows `X` and the `fits`, by component.
+#' @param rows the rows of the sum: `component`, `xi` (the row of `X`), `cell`.
+#' @param a the weight of each row.
+#' @return the weights of the `K` first-stage cells, or NULL when the sum is
+#'   not estimable.
+#' @noRd
+impute_sum <- function(miss, rows, a, K, tol) {
+  out <- numeric(K)
+  for (comp in unique(rows[, component])) {
+    fit <- miss$fits[[comp]]
+    if (is.null(fit)) return(NULL)
+    i <- which(rows[, component] == comp)
+    x <- colSums(miss$X[[comp]][rows[i, xi], , drop = FALSE] * a[i])
+    if (!is_estimable(x, fit, tol)) return(NULL)
+    w <- impute_weights(x, fit)
+    if (comp == "confound") { # the interacted target effect is the cell minus the confounding effect
+      out[fit$cells] <- out[fit$cells] - w
+      out <- out + tabulate_sum(rows[i, cell], a[i], K)
+    } else {
+      out[fit$cells] <- out[fit$cells] + w
+    }
+  }
+  return(out)
 }
 
 #' Rows of the identity, one per direct cell.

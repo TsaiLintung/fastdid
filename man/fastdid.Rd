@@ -96,6 +96,7 @@ fastdid(
   \item{`aggregate_scheme`}{character, a custom aggregation expression evaluated as `group_time[, target := <expr>]`.}
   \item{`max_control_cohort_diff`}{numeric, maximum cohort difference between treated and control groups.}
   \item{`effect_tol`}{numeric, the relative tolerance of the rank and estimability checks of an effect model. Default is 1e-7.}
+  \item{`fixed_target`}{logical, for a summary of the second stage that needs a cohort with no comparison. With `FALSE`, the default, the summary is the average over the cohorts that have a comparison, and a warning names the cohorts that it leaves out. With `TRUE`, the summary keeps its cohorts and is `NA`.}
   \item{`event_level`}{numeric vector, for a multi-valued treatment with `effect_fit = "ordered"` or `"state"`. Each cohort column is one event "switch to this level", and `event_level` gives that level, first for `cohortvar`, then for each column of `cohortvar2`. Every unit starts at level 0. The k-th switch of a unit is its k-th date, so the cohort columns need no order. A path that visits a level twice needs one column per visit. It needs `result_type = "dynamic_event"` or an `aggregate_scheme`, which can use `level` and `level_prev`.}
 }}
 

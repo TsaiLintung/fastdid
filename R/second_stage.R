@@ -41,7 +41,9 @@ get_cell_table <- function(gt_result, aux, p) {
 #' @param fs the first stage, from `new_first_stage()` or `as_first_stage()`.
 #' @return a list: the identified cells, their `att`, the weight matrix over
 #'   the first-stage cells, the share influence `cc` (cohorts times cells, or
-#'   NULL), and the diagnostics.
+#'   NULL), `missing` (the cells with an effect of the first event that are
+#'   not estimable alone), `miss` (their design rows, NULL without a design),
+#'   and the diagnostics.
 #' @noRd
 second_stage <- function(fs, p) {
   cells <- fs$cells
@@ -64,6 +66,7 @@ second_stage <- function(fs, p) {
   }
 
   out_cells <- sch$group_time
+  missing <- sch$missing
   att <- es_weight %*% att
 
   # a stacked fit reports every event; the event-1 rows serve the other result types
@@ -73,6 +76,7 @@ second_stage <- function(fs, p) {
     att <- att[keep, , drop = FALSE]
     es_weight <- es_weight[keep, , drop = FALSE]
     if (!is.null(cc)) cc <- cc[, keep, drop = FALSE]
+    missing <- missing[event == 1L]
   }
 
   return(list(
@@ -80,6 +84,8 @@ second_stage <- function(fs, p) {
     att = att,
     weight = es_weight,
     cc = cc,
+    missing = missing,
+    miss = sch$miss,
     diag = sch$diag
   ))
 }
@@ -101,7 +107,12 @@ get_es_scheme <- function(group_time, p){
     es_weight_list <- mclapply(ggt, get_es_ggt_weight, group_time, p, mc.cores = getDTthreads())
   }
 
-  valid_ggt <- which(!sapply(es_weight_list, is.null))
+  valid <- !sapply(es_weight_list, is.null)
+  valid_ggt <- which(valid)
+  # the theorem gives no effect after the event to a cohort with g1 == g'
+  same <- group_time[, is.finite(G1) & G1 == gprime(G)]
+  message_same_period(group_time[same, unique(G)], group_time)
+  missing <- group_time[!valid & !same & is.finite(G1) & time >= G1 - p$anticipation]
   es_group_time <- es_group_time[valid_ggt] #remove the ones without
   es_weight_list <- es_weight_list[valid_ggt]
 
@@ -114,7 +125,8 @@ get_es_scheme <- function(group_time, p){
   es_det_weight <- do.call(rbind, lapply(es_weight_list, \(x){x$det}))
   es_sto_weight <- do.call(rbind, lapply(es_weight_list, \(x){x$sto}))
 
-  return(list(group_time = es_group_time, es_det_weight = es_det_weight, es_sto_weight = es_sto_weight))
+  return(list(group_time = es_group_time, es_det_weight = es_det_weight, es_sto_weight = es_sto_weight,
+              missing = missing, miss = NULL))
 
 }
 

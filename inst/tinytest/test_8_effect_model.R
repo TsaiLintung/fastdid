@@ -58,7 +58,8 @@ res_par <- run(dt, result_type = "group_group_time", cohortvar2 = "G2")
 res_frm <- run(dt, result_type = "group_group_time", cohortvar2 = "G2", effect_model = parallel_formula)
 both <- merge(res_par, res_frm, by = c("cohort1", "cohort2", "time"))
 expect_true(nrow(both) == nrow(res_par), info = "parallel formula reports the same cells as the preset")
-expect_true(both[, max(abs(att.x - att.y) / pmax(se.x, se.y))] < 4, info = "parallel formula is within noise of the preset on simulated data")
+expect_equal(both[, is.na(att.x)], both[, is.na(att.y)], info = "parallel formula has the same NA targets as the preset")
+expect_true(both[!is.na(att.x), max(abs(att.x - att.y) / pmax(se.x, se.y))] < 4, info = "parallel formula is within noise of the preset on simulated data")
 
 # polynomial known truth -------------------------------------------------------
 
@@ -92,7 +93,7 @@ expect_true(diag$overid$target$pvalue > 0.01, info = "diagnostics: the correct m
 expect_warning(res_sat <- run(dt_poly, result_type = "group_group_time", cohortvar2 = "G2",
                               effect_model = ~ 0 + factor(gvec):factor(t)),
                pattern = "not estimable", info = "a saturated model identifies nothing")
-expect_equal(res_sat[cohort1 == 2 & cohort2 == 5, time], c(2, 3, 4), info = "a saturated model keeps the direct cells")
+expect_equal(res_sat[cohort1 == 2 & cohort2 == 5 & !is.na(att), time], c(2, 3, 4), info = "a saturated model keeps the direct cells")
 # a quadratic needs three clean cells of its own cohort
 dt_two <- make_double_dt(list(c(2, 4, Inf), c(2, Inf, Inf), c(Inf, Inf, Inf)))
 expect_warning(run(dt_two, result_type = "group_group_time", cohortvar2 = "G2",
