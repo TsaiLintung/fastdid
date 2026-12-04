@@ -43,6 +43,20 @@ Move an entry out of this file when it is resolved.
   the earliest shifted date, `min_d (g^d - a_d) - 1`. The parallel scheme keeps
   the current rule. Decide before the first stage moves to that rule.
 
+- **`R/aggregate_gt.R`, `get_agg_sch()`, a "balanced donor" option (working
+  name, 2026-12-04).** A summary of the second stage averages the cells that
+  are estimable (Equation `eq:feasible` of the doubledid paper). The cohorts
+  of a summary can then change with the event time, and the dynamic series
+  moves when only the cohorts change. On simulated data with a constant true
+  effect in each cohort, the series went from 2.6 to 0.9 at the event time
+  where one cohort had no comparison. Add an option that keeps one set of
+  cohorts over a range of event times: a cohort is in every summary of the
+  range, or in none. `balanced_event_time` is the model, but it reads only
+  the largest event time of a cohort (line 94), and it does not know which
+  cells the second stage can estimate. Decide the name, whether the option
+  replaces `balanced_event_time` or extends it, and what the result says
+  about the cohorts that it leaves out (a count and their share).
+
 ## Inference
 
 - **`R/aggregate_gt.R`, `get_se()`, the analytic branch.** The standard error
