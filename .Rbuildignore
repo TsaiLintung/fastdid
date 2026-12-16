@@ -16,3 +16,5 @@
 ^doc$
 ^Meta$
 ^CRAN-SUBMISSION$
+^INBOX\.md$
+^TODO\.md$
