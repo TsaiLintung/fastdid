@@ -4,7 +4,8 @@
 #' @noRd
 exper_arg_names <- function() {
   return(c("filtervar", "filtervar_post", "only_balance_2by2", "aggregate_scheme",
-           "max_control_cohort_diff", "only_est_min", "only_est_max", "effect_tol", "event_level", "fixed_target",
+           "max_control_cohort_diff", "only_est_min", "only_est_max", "effect_tol", "event_level",
+           "fixed_target",
            "overid_by"))
 }
 
@@ -162,7 +163,8 @@ get_auxdata <- function(dt, p){
   cohort_G <- cohort_sizes[, G]
   cohort_first <- ming(cohort_G)
   cohort_end <- cumsum(cohort_sizes[, cohort_size])
-  cohort_dates <- sapply(seq_len(1L + length(stats::na.omit(p$cohortvar2))), function(d) gd(cohort_G, d))
+  cohort_dates <- sapply(seq_len(1L + length(stats::na.omit(p$cohortvar2))),
+                         function(d) gd(cohort_G, d))
   cohort_dates <- matrix(cohort_dates, nrow = length(cohort_G))
   max_treated_first <- max(cohort_first[is.finite(cohort_first)], -Inf)
   

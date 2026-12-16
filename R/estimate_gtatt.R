@@ -142,7 +142,8 @@ get_did_setup <- function(g, t, base_period, aux, p){
     control_pos <- get_control_pos_event(aux, t, base_period, max_control_cohort, p)
   }
   did_setup[control_pos] <- 0
-  did_setup[get_treat_pos(aux, g)] <- 1 #treated cannot be controls, assign treated after control to overwrite
+  #treated cannot be controls, assign treated after control to overwrite
+  did_setup[get_treat_pos(aux, g)] <- 1
   
   if(!is.na(p$exper$filtervar)){
     did_setup[!aux$filters[[base_period]]] <- NA #only use units with filter == TRUE at base period
@@ -169,7 +170,8 @@ get_did_setup <- function(g, t, base_period, aux, p){
 #' @noRd
 get_control_range <- function(g_first, t, base_period, aux, p){
   min_control_cohort <- if(p$control_option == "never") rep(Inf, length(t)) else pmax(t, base_period)+p$anticipation+1
-  max_control_cohort <- rep(if(p$control_option == "notyet") aux$max_treated_first else Inf, length(t))
+  max_control_cohort <- rep(if(p$control_option == "notyet") aux$max_treated_first else Inf,
+                            length(t))
   if(!is.na(p$exper$max_control_cohort_diff)){
     max_control_cohort <- pmin(g_first+p$exper$max_control_cohort_diff, max_control_cohort)
   }

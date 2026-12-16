@@ -17,7 +17,8 @@ SPECS <- list(
   onoff_exact = list(sim = "onoff", fit = "ordered",
                      model = ~ 0 + factor(gvec):factor(event) + factor(ghist):factor(t)),
   rep_pooled = list(sim = "repeat", fit = "ordered", model = ~ 0 + factor(e)),
-  rep_shared = list(sim = "repeat", fit = "ordered", model = ~ 0 + factor(gvec):factor(event) + factor(e)),
+  rep_shared = list(sim = "repeat", fit = "ordered",
+                    model = ~ 0 + factor(gvec):factor(event) + factor(e)),
   rep_exact = list(sim = "repeat", fit = "ordered",
                    model = ~ 0 + factor(gvec):factor(event) + factor(ghist):factor(t)),
   rep_parallel = list(sim = "repeat", fit = "separate", model = "parallel")

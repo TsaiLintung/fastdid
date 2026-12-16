@@ -75,7 +75,11 @@ second_stage <- function(fs, p) {
     keep <- out_cells[, event == 1L]
     out_cells <- out_cells[keep]
     att <- att[keep, , drop = FALSE]
-    es_weight <- if (inherits(es_weight, "fastdid_effect_weight")) ew_rows(es_weight, keep) else es_weight[keep, , drop = FALSE]
+    es_weight <- if (inherits(es_weight, "fastdid_effect_weight")) {
+      ew_rows(es_weight, keep)
+    } else {
+      es_weight[keep, , drop = FALSE]
+    }
     if (!is.null(cc)) cc <- cc[, keep, drop = FALSE]
     missing <- missing[event == 1L]
   }
@@ -126,7 +130,8 @@ get_es_scheme <- function(group_time, p){
   es_det_weight <- do.call(rbind, lapply(es_weight_list, \(x){x$det}))
   es_sto_weight <- do.call(rbind, lapply(es_weight_list, \(x){x$sto}))
 
-  return(list(group_time = es_group_time, es_det_weight = es_det_weight, es_sto_weight = es_sto_weight,
+  return(list(group_time = es_group_time, es_det_weight = es_det_weight,
+              es_sto_weight = es_sto_weight,
               missing = missing, miss = NULL))
 
 }

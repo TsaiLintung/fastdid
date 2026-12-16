@@ -8,7 +8,7 @@ estimate_did <- function(dt_did, covvars, p, cache){
   return(result)
 }
 
-# the 2x2 runs once per cell, so it reads plain vectors: a data.table call costs more than the arithmetic
+# the 2x2 runs once per cell, so it reads plain vectors: data.table costs more than the arithmetic
 estimate_did_bp <- function(dt_did, covvars, p, cache){
   
   # preprocess --------
@@ -63,7 +63,9 @@ estimate_did_bp <- function(dt_did, covvars, p, cache){
     ps <- prop_score_fit
     treat_ipw_weight <- weights*D
     cont_ipw_weight <- weights*ps*(1-D)/(1-ps)
-    if(max(cont_ipw_weight) > 100){warning("extreme IPW weights detected (max: ", round(max(cont_ipw_weight), 2), "), estimates may be unstable")}
+    if(max(cont_ipw_weight) > 100){warning("extreme IPW weights detected (max: ",
+                                           round(max(cont_ipw_weight), 2),
+                                           "), estimates may be unstable")}
 
   } else {
 

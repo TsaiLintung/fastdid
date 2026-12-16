@@ -249,6 +249,8 @@ second_stage_params <- function(base, args) {
 #' @return with `w_cell` or `w_mean`, a data.table with `target`, `estimate`,
 #'   and `se`, with the covariance matrix of the targets as the attribute
 #'   `vcov`. Else the estimates of `result_type`, as `fastdid()` returns them.
+#'   With an effect model, the attribute `effect_diag` holds the diagnostics of
+#'   the second stage, as in `fastdid(full = TRUE)`.
 #'   A target that is not estimable is `NA`, with a warning that names the
 #'   cohorts that have no comparison.
 #' @export
@@ -259,7 +261,11 @@ double_did <- function(fs, ..., w_cell = NULL, w_mean = NULL) {
   }
   p <- second_stage_params(fs$call, list(...))
   out <- run_double_did(fs, p, w_cell, w_mean)
-  res <- if (!is.null(w_cell) || !is.null(w_mean)) out$result else convert_targets(out$result, p, fs$time_info)
+  res <- if (!is.null(w_cell) || !is.null(w_mean)) {
+    out$result
+  } else {
+    convert_targets(out$result, p, fs$time_info)
+  }
   setattr(res, "effect_diag", out$effect_diag)
   return(res)
 }
@@ -296,7 +302,8 @@ run_double_did <- function(fs, p, w_cell = NULL, w_mean = NULL) {
   # a target with no estimable cell has no cohort to average, so it stays NA
   kept_share <- rowSums(agg_sch$agg_weights)
   restrict <- imp$fail & kept_share > 0 & !p$exper$fixed_target
-  agg_sch$agg_weights[restrict, ] <- agg_sch$agg_weights[restrict, , drop = FALSE] / kept_share[restrict]
+  agg_sch$agg_weights[restrict, ] <- agg_sch$agg_weights[restrict, , drop = FALSE] /
+    kept_share[restrict]
   imp$fail <- imp$fail & !restrict
   warn_targets(restrict, agg_sch$miss_weights, ms$cells, labels, fs, "share",
                "summaries leave out a cohort that has no comparison, so their cohorts differ from the other summaries")
@@ -342,7 +349,8 @@ impute_targets <- function(Wmiss, ms, fs, p) {
   for (j in which(rowSums(Wmiss != 0) > 0)) {
     i <- which(Wmiss[j, ] != 0)
     # the parallel second stage has no design, so a sum of its cells has no test
-    w <- if (is.null(ms$design)) NULL else impute_sum(ms$design, ms$cells[i], Wmiss[j, i], K, p$exper$effect_tol)
+    w <- if (is.null(ms$design)) NULL else impute_sum(ms$design, ms$cells[i], Wmiss[j, i], K,
+                                                      p$exper$effect_tol)
     if (is.null(w)) {
       out$fail[j] <- TRUE
     } else {
@@ -363,16 +371,20 @@ na_target_text <- function() {
 #' @noRd
 warn_targets <- function(flag, Wmiss, miss_cells, labels, fs, weight_name, text) {
   if (!any(flag)) return(invisible(NULL))
-  cohort <- data_keys(miss_cells$G, 1L, fs$cohortvar, fs$timevar, fs$time_info)[, fs$cohortvar, with = FALSE]
+  cohort <- data_keys(miss_cells$G, 1L, fs$cohortvar,
+                      fs$timevar, fs$time_info)[, fs$cohortvar, with = FALSE]
   cohort <- do.call(paste, c(unname(as.list(cohort)), list(sep = "-")))
   failed <- which(flag)
   detail <- vapply(utils::head(failed, 10), function(j) {
     w <- rowsum(Wmiss[j, ], cohort)[, 1]
     w <- w[w != 0]
-    paste0(labels[j], " (", paste0("cohort ", names(w), ", ", weight_name, " ", signif(w, 3), collapse = "; "), ")")
+    paste0(labels[j], " (",
+           paste0("cohort ", names(w), ", ", weight_name, " ", signif(w, 3), collapse = "; "),
+           ")")
   }, character(1))
   more <- if (length(failed) > 10) paste0(", and ", length(failed) - 10, " more") else ""
-  warning(length(failed), " of ", length(labels), " ", text, ": ", paste(detail, collapse = ", "), more, ".")
+  warning(length(failed), " of ", length(labels), " ", text, ": ", paste(detail, collapse = ", "),
+          more, ".")
   return(invisible(NULL))
 }
 
@@ -431,7 +443,8 @@ custom_targets <- function(fs, cells, att, lin, p, w_cell, w_mean, ms) {
 
   # the cells that are not estimable alone come after the cells of the second stage
   n_cell <- nrow(cells)
-  keys <- data_keys(c(cells$G, ms$cells$G), c(cells$time, ms$cells$time), evs, tv, fs$time_info)[, pos := .I]
+  keys <- data_keys(c(cells$G, ms$cells$G), c(cells$time, ms$cells$time), evs, tv,
+                    fs$time_info)[, pos := .I]
   if (is.null(w_cell)) {
     wc <- keys[0, c(evs, tv), with = FALSE][, `:=`(target = character(0), w = numeric(0))]
   } else {
@@ -442,8 +455,9 @@ custom_targets <- function(fs, cells, att, lin, p, w_cell, w_mean, ms) {
   bad <- merge(wc[, evs, with = FALSE], coh, by = evs, all.x = TRUE)[is.na(ok)]
   if (nrow(bad)) stop(nrow(bad), " weights name a cohort that is not in the data.")
   wc <- wc[wc[[tv]] >= do.call(pmin, unname(as.list(wc[, evs, with = FALSE])))]
-  Wall <- dense(map(wc, keys, c(evs, tv), paste("a cell that is not in the data, or a cell that holds no",
-                                                 "effect of the first event")), nrow(keys))
+  Wall <- dense(map(wc, keys, c(evs, tv),
+                    paste("a cell that is not in the data, or a cell that holds no",
+                          "effect of the first event")), nrow(keys))
   Wt <- Wall[, seq_len(n_cell), drop = FALSE]
   Wmiss <- Wall[, -seq_len(n_cell), drop = FALSE]
   imp <- impute_targets(Wmiss, ms, fs, p)

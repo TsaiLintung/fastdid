@@ -31,7 +31,8 @@ get_effect_scheme <- function(cells, att, fs, p) {
 
   # the direct rows: a clean cell is the pure target effect, pre-periods included
   direct <- tab[clean1 == TRUE & is.finite(first)]
-  direct[, `:=`(event = 1L, e = t - first, component = "direct", estimable = TRUE, leverage = 0, e_gap = 0,
+  direct[, `:=`(event = 1L, e = t - first, component = "direct", estimable = TRUE,
+                leverage = 0, e_gap = 0,
                 xi = NA_integer_, dval = 1, xsign = NA_real_)]
   if (p$effect_fit %in% c("ordered", "state")) direct[, `:=`(level = L1, level_prev = 0)]
   rep_rows <- direct
@@ -59,14 +60,16 @@ get_effect_scheme <- function(cells, att, fs, p) {
       if (nrow(tr) == 0) next
       # a component with no clean cell identifies nothing
       if (!any(fit_long)) {
-        tr[, `:=`(estimable = FALSE, leverage = NA_real_, e_gap = NA_real_, dval = NA_real_, xsign = NA_real_)]
+        tr[, `:=`(estimable = FALSE, leverage = NA_real_, e_gap = NA_real_, dval = NA_real_,
+                  xsign = NA_real_)]
         if (comp == "confound") tr[, `:=`(event = 1L, e = e1)]
         rep_rows <- rbind(rep_rows, tr, fill = TRUE)
         next
       }
       # a stacked design sums the event rows of a cell
       fit_cells <- sort(unique(lr[fit_long, cell]))
-      S <- Matrix::sparseMatrix(i = match(lr[fit_long, cell], fit_cells), j = seq_len(sum(fit_long)), x = 1,
+      S <- Matrix::sparseMatrix(i = match(lr[fit_long, cell], fit_cells),
+                                j = seq_len(sum(fit_long)), x = 1,
                                 dims = c(length(fit_cells), sum(fit_long)))
       Xf <- S %*% Xc[fit_long, , drop = FALSE]
       fit <- wls_fit(Xf, as.vector(att)[fit_cells], tab[fit_cells, pg], p$exper$effect_tol)
@@ -84,7 +87,9 @@ get_effect_scheme <- function(cells, att, fs, p) {
       Xt <- Xc[match(tr[, lid], lr[, lid]), , drop = FALSE]
       if (comp == "state") { # the marginal effect of event k is the state after it minus the state before it
         prev <- match(tr[, lid_prev], lr[, lid])
-        Xp <- Matrix::Diagonal(x = as.numeric(!is.na(prev))) %*% Xc[ifelse(is.na(prev), 1L, prev), , drop = FALSE]
+        has_prev <- !is.na(prev)
+        Xp <- Matrix::Diagonal(x = as.numeric(has_prev)) %*%
+          Xc[fifelse(has_prev, prev, 1L), , drop = FALSE]
         Xt <- Xt - Xp
       }
       tr[, xi := .I]
@@ -163,7 +168,8 @@ effect_weight <- function(rows, fits, xrows, tab) {
     Sel <- Matrix::sparseMatrix(i = r, j = seq_along(r), x = rows[r, xsign], dims = c(n, length(r)))
     tw <- Matrix::summary(fit$XtW)
     C <- Matrix::sparseMatrix(i = tw$i, j = fit$cells[tw$j], x = tw$x, dims = c(ncol(fit$X), K))
-    terms[[comp]] <- list(X = Sel %*% xrows[[comp]][rows[r, xi], , drop = FALSE], P = fit$pinv, C = C)
+    terms[[comp]] <- list(X = Sel %*% xrows[[comp]][rows[r, xi], , drop = FALSE],
+                          P = fit$pinv, C = C)
   }
   return(new_effect_weight(D, terms, rows = rows[, paste0(G, ".", time, ".", event)],
                            cols = tab[, paste0(G, ".", time)]))
@@ -176,7 +182,8 @@ message_same_period <- function(cohorts, cells) {
   if (length(cohorts) == 0) return(invisible(NULL))
   sizes <- unique(cells[is.finite(G1), .(G, pg)])
   share <- sizes[G %in% cohorts, sum(pg)] / sizes[, sum(pg)]
-  message(length(cohorts), " cohort(s) have the first event and a confounding event in the same period. ",
+  message(length(cohorts),
+          " cohort(s) have the first event and a confounding event in the same period. ",
           "the effects after the event of these cohorts are in no summary. ",
           "their share of the treated units is ", signif(share, 3), ".")
   return(invisible(NULL))
@@ -380,18 +387,13 @@ build_design <- function(formula, long) {
 # linear algebra ---------------------------------------------------------------
 
 #' Weighted least squares through the SVD of the normal matrix.
-#'
-#' The singular values below `tol` times the largest are treated as zero. The
-#' right singular vectors that remain span the row space of the design, which
-#' the estimability check reads.
-#' @return a list: `pinv`, `rank`, `V`, `X`, `w`, `XtW` (the weighted transpose), `y`, `coef`,
-#'   `fitted`, `resid`.
 #' @noRd
 wls_fit <- function(X, y, w, tol) {
   XtW <- Matrix::t(X) %*% Matrix::Diagonal(x = w)
   A <- as.matrix(XtW %*% X)
   s <- svd(A)
   keep <- s$d > tol * max(s$d, .Machine$double.eps)
+  # the right singular vectors that remain span the row space, which rows_estimable() reads
   V <- s$v[, keep, drop = FALSE]
   pinv <- V %*% (t(V) / s$d[keep])
   coef <- as.vector(pinv %*% as.vector(XtW %*% y))
@@ -446,19 +448,10 @@ impute_weights <- function(x, fit) {
   return(as.vector(crossprod(fit$pinv %*% as.vector(x), fit$XtW)))
 }
 
-#' The weights of the first-stage cells in a weighted sum of rows that are not
-#' estimable alone.
-#'
-#' The sum is estimable when the weighted sum of the design rows of each
-#' component lies in the row space of its fit design.
-#'
-#' @param miss the design rows `X` and the `fits`, by component.
-#' @param rows the rows of the sum: `component`, `xi` (the row of `X`), `cell`.
-#' @param a the weight of each row.
-#' @return the weights of the `K` first-stage cells, or NULL when the sum is
-#'   not estimable.
+#' The weights on the K cells of a sum of rows not estimable alone, or NULL.
 #' @noRd
 impute_sum <- function(miss, rows, a, K, tol) {
+  # the sum is estimable when each component's weighted design row is in its fit row space
   out <- numeric(K)
   for (comp in unique(rows[, component])) {
     fit <- miss$fits[[comp]]
@@ -467,7 +460,8 @@ impute_sum <- function(miss, rows, a, K, tol) {
     x <- Matrix::colSums(miss$X[[comp]][rows[i, xi], , drop = FALSE] * a[i])
     if (!is_estimable(x, fit, tol)) return(NULL)
     w <- impute_weights(x, fit)
-    if (comp == "confound") { # the interacted target effect is the cell minus the confounding effect
+    # the interacted target effect is the cell minus the confounding effect
+    if (comp == "confound") {
       out[fit$cells] <- out[fit$cells] - w
       out <- out + tabulate_sum(rows[i, cell], a[i], K)
     } else {

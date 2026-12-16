@@ -17,12 +17,16 @@ allow_na_targets <- function(expr) {
 
 # basic tests ------------------------------------------------------------------
 
-expect_warning(res_na <- fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit", outcomevar = "y",
-                                 result_type = "group_group_time", cohortvar2 = "G2"),
-               pattern = "not estimable and are NA", info = "double, a cohort with no comparison warns")
-expect_equal(res_na[is.na(att), cohort1], c(3, 4, 5), info = "double, the targets with no comparison are NA")
+expect_warning(res_na <- fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                 outcomevar = "y", result_type = "group_group_time",
+                                 cohortvar2 = "G2"),
+               pattern = "not estimable and are NA",
+               info = "double, a cohort with no comparison warns")
+expect_equal(res_na[is.na(att), cohort1], c(3, 4, 5),
+             info = "double, the targets with no comparison are NA")
 
-expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "group_time",
+expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                       outcomevar = "y",  result_type = "group_time",
                       cohortvar2 = "G2")),
               info = "double call")
 
@@ -30,36 +34,44 @@ expect_silent(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",ou
                       cohortvar2 = "G2", event_specific = FALSE),
               info = "double, combined effect")
 
-expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "group_time",
+expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                       outcomevar = "y",  result_type = "group_time",
                       cohortvar2 = "G2", allow_unbalance_panel = TRUE)),
               info = "double, unbalanced panel")
 
-expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "group_time",
+expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                       outcomevar = "y",  result_type = "group_time",
                       cohortvar2 = "G2", control_option = "never")),
               info = "double, only never")
 
-expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "group_time",
+expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                       outcomevar = "y",  result_type = "group_time",
                       cohortvar2 = "G2", double_control_option = "never")),
               info = "double call, double never")
 
-expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "group_time",
+expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                       outcomevar = "y",  result_type = "group_time",
                       cohortvar2 = "G2", double_control_option = "notyet")),
               info = "double cal, double notyet")
 
-expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "group_time",
+expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                       outcomevar = "y",  result_type = "group_time",
                       covariatesvar = "x",
                       cohortvar2 = "G2")),
               info = "double, covariates")
 
-expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "group_time",
+expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                       outcomevar = "y",  result_type = "group_time",
                       cohortvar2 = "G2", anticipation = 0, anticipation2 = 1)),
               info = "double, one horizon for each event")
 
-expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "group_group_time",
+expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                       outcomevar = "y",  result_type = "group_group_time",
                       cohortvar2 = "G2")),
               info = "double, ggt")
 
-expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "dynamic_stagger",
+expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                       outcomevar = "y",  result_type = "dynamic_stagger",
                       cohortvar2 = "G2")),
               info = "double, dynamic_sq")
 
@@ -67,7 +79,8 @@ expect_silent(allow_na_targets(fastdid(dt, timevar = "time", cohortvar = "G", un
 
 dt2 <- data.table::copy(dt)
 dt2 <- dt2[G < 4]
-expect_silent(allow_na_targets(fastdid(dt2, timevar = "time", cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "group_time",
+expect_silent(allow_na_targets(fastdid(dt2, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                       outcomevar = "y",  result_type = "group_time",
                       cohortvar2 = "G2", allow_unbalance_panel = TRUE, control_option = "notyet")),
               info = "double, limited treated group")
 
@@ -75,14 +88,16 @@ expect_silent(allow_na_targets(fastdid(dt2, timevar = "time", cohortvar = "G", u
 #all G2 > G
 dt2 <- data.table::copy(dt)
 dt2 <- dt2[G < G2]
-expect_silent(allow_na_targets(fastdid(dt2, timevar = "time", cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "group_time",
+expect_silent(allow_na_targets(fastdid(dt2, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                       outcomevar = "y",  result_type = "group_time",
                       cohortvar2 = "G2", allow_unbalance_panel = TRUE, control_option = "notyet")),
               info = "double, G2 > G")
 
 #all G > G2
 dt2 <- data.table::copy(dt)
 dt2 <- dt2[G2 < G]
-expect_silent(allow_na_targets(fastdid(dt2, timevar = "time", cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "group_time",
+expect_silent(allow_na_targets(fastdid(dt2, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                       outcomevar = "y",  result_type = "group_time",
                       cohortvar2 = "G2", allow_unbalance_panel = TRUE, control_option = "notyet")),
               info = "double, G > G2")
 
@@ -101,12 +116,14 @@ dt2[, time := time*2 + 3]
 dt2[, G := G*2 + 3]
 dt2[, G2 := G2*2 + 3]
 
-expect_silent(allow_na_targets(fastdid(dt2, timevar = "time", cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "group_time",
+expect_silent(allow_na_targets(fastdid(dt2, timevar = "time", cohortvar = "G", unitvar = "unit",
+                                       outcomevar = "y",  result_type = "group_time",
                       cohortvar2 = "G2")),
              info = "time offset")
 
 if(.Platform$OS.type == "unix" & at_home() & requireNamespace("parallel")){
-  expect_silent(allow_na_targets(fastdid(dt, timevar = "time",cohortvar = "G", unitvar = "unit",outcomevar = "y",  result_type = "group_time",
+  expect_silent(allow_na_targets(fastdid(dt, timevar = "time",cohortvar = "G", unitvar = "unit",
+                                         outcomevar = "y",  result_type = "group_time",
                         cohortvar2 = "G2", parallel = TRUE)),
                 info = "parallel double")
 }

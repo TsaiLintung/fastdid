@@ -58,8 +58,10 @@ res_par <- run(dt, result_type = "group_group_time", cohortvar2 = "G2")
 res_frm <- run(dt, result_type = "group_group_time", cohortvar2 = "G2", effect_model = parallel_formula)
 both <- merge(res_par, res_frm, by = c("cohort1", "cohort2", "time"))
 expect_true(nrow(both) == nrow(res_par), info = "parallel formula reports the same cells as the preset")
-expect_equal(both[, is.na(att.x)], both[, is.na(att.y)], info = "parallel formula has the same NA targets as the preset")
-expect_true(both[!is.na(att.x), max(abs(att.x - att.y) / pmax(se.x, se.y))] < 4, info = "parallel formula is within noise of the preset on simulated data")
+expect_equal(both[, is.na(att.x)], both[, is.na(att.y)],
+             info = "parallel formula has the same NA targets as the preset")
+expect_true(both[!is.na(att.x), max(abs(att.x - att.y) / pmax(se.x, se.y))] < 4,
+            info = "parallel formula is within noise of the preset on simulated data")
 
 # polynomial known truth -------------------------------------------------------
 
@@ -87,12 +89,15 @@ expect_equal(length(diag$fit$target$residuals$resid), diag$fit$target$n_fit, inf
 ov <- diag$overid$target
 expect_true(ov$df > 0 && ov$df <= min(nrow(ov$bins), diag$fit$target$n_fit - diag$fit$target$rank),
             info = "diagnostics: the test has at most one restriction per bin and per free residual")
-expect_equal(sum(ov$bins$n_cells), diag$fit$target$n_fit, info = "diagnostics: every fit cell is in one bin")
-ov_one <- run(dt_poly, result_type = "group_group_time", cohortvar2 = "G2", effect_model = ~ factor(gvec) + poly(e, 2),
+expect_equal(sum(ov$bins$n_cells), diag$fit$target$n_fit,
+             info = "diagnostics: every fit cell is in one bin")
+ov_one <- run(dt_poly, result_type = "group_group_time", cohortvar2 = "G2",
+              effect_model = ~ factor(gvec) + poly(e, 2),
               full = TRUE, exper = list(overid_by = "'all'"))$effect_diag$y$overid$target
 expect_equal(nrow(ov_one$bins), 1L, info = "diagnostics: overid_by sets the bins")
 w_dense <- as.matrix(diag$weights)
-expect_equal(as.vector(w_dense %*% res_poly$gt_estimate$y$att), res_poly$estimate$att, tolerance = 1e-10,
+expect_equal(as.vector(w_dense %*% res_poly$gt_estimate$y$att), res_poly$estimate$att,
+             tolerance = 1e-10,
              info = "diagnostics: the dense weights reproduce the reported cells")
 expect_true(diag$overid$target$pvalue > 0.01, info = "diagnostics: the correct model is not rejected")
 
@@ -102,7 +107,8 @@ expect_true(diag$overid$target$pvalue > 0.01, info = "diagnostics: the correct m
 expect_warning(res_sat <- run(dt_poly, result_type = "group_group_time", cohortvar2 = "G2",
                               effect_model = ~ 0 + factor(gvec):factor(t)),
                pattern = "not estimable", info = "a saturated model identifies nothing")
-expect_equal(res_sat[cohort1 == 2 & cohort2 == 5 & !is.na(att), time], c(2, 3, 4), info = "a saturated model keeps the direct cells")
+expect_equal(res_sat[cohort1 == 2 & cohort2 == 5 & !is.na(att), time], c(2, 3, 4),
+             info = "a saturated model keeps the direct cells")
 # a quadratic needs three clean cells of its own cohort
 dt_two <- make_double_dt(list(c(2, 4, Inf), c(2, Inf, Inf), c(Inf, Inf, Inf)))
 expect_warning(run(dt_two, result_type = "group_group_time", cohortvar2 = "G2",
