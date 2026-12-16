@@ -24,11 +24,11 @@ Imports:
     collapse,
     dreamerr (>= 1.4.0),
     parglm,
-    ggplot2
+    ggplot2,
+    parallel
 Suggests: 
     did,
     knitr,
-    parallel,
     rmarkdown,
     tinytest
 Encoding: UTF-8
