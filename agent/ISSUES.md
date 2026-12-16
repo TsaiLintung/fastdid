@@ -84,3 +84,58 @@ Decisions with their reasons, and traps to avoid.
    small. The covariance of a target is `sum_k |F_k theta_k|^2 / N^2`. Do
    not use the moments without the centering: at 150,000 units the standard
    error then differs by 2e-3 in relative terms.
+13. **The factored weights of an effect model.** An imputed cell uses every
+   fit cell, so the dense weight matrix of the reported rows times the cells
+   has no zero to drop. At the size of one birth year of the NHI data it
+   needs hundreds of GB. The weights are low rank instead: the class
+   `fastdid_effect_weight` (`R/effect_weight.R`) holds `D + sum_c X_c P_c C_c`,
+   with `D` the clean cells and the own cell of a confound row, and for each
+   fit component the sparse design rows `X_c`, the pseudo-inverse `P_c`, and
+   the sparse weighted transpose `C_c`. `ew_apply()` gives the reported
+   cells, and `w_mult()` in `lin_compose()` multiplies the aggregation
+   weights into it, so only a matrix of the targets times the cells is
+   dense. The design is a sparse model matrix, and the estimability and
+   leverage checks run in chunks of rows. `as.matrix()` gives the dense
+   matrix for a small problem. The outputs equal those of the dense scheme
+   to 5e-14 (`development/compare_effect_scheme.R`). Traps:
+   - Do not call `as.matrix()` on the weights in the package code. It
+     brings back the square memory.
+   - The SVD of the normal matrix is dense in the number of parameters. A
+     model with one column per cohort vector (the pooled and the parallel
+     effects formulas) is still slow at tens of thousands of cohorts. The fix
+     is an iterative solver that never forms that matrix (TODO).
+14. **The test of an effect model is on bins.** The test of every residual
+   inverts the estimated variance of the residuals, with as many dimensions
+   as restrictions. In the ordered-events Monte Carlo of
+   `project/doubledid/scripts/5f-overid-size.R` (1,000 draws, true models) it
+   rejected 56% (on-and-off, 132 restrictions) and 53% (repeated events) at
+   N = 2,000, and 6% and 10% at N = 8,000. With the average of the estimated
+   variance over the draws in its place, the size was 2% to 3%, so the
+   residuals have mean zero and the noise of the variance is the cause. The
+   test now compares the weighted mean residual of bins of fit cells with
+   zero (`exper$overid_by`, default `paste(event, e)`): 11% and 6% at
+   N = 2,000, 5% and 6% at N = 8,000, with 7 to 13 restrictions. Traps:
+   - A bin that the columns of the model span has a mean residual of zero by
+     construction, so it adds no restriction. A model with one parameter per
+     event and event time spans the default bins and has 0 df on them. Bins
+     must split the cells that the model forces to share a parameter.
+   - The rank cut of the residual map is relative to the bin means `A`, not
+     to the map itself. A cut relative to the map counts the zero rows of
+     spanned bins (about 1e-16) as restrictions, and the test then rejects in
+     every draw.
+   - The bins must be fixed before the results. A bin chosen after the
+     residuals is not chi-square.
+15. **The fixed cost of a first-stage cell.** The 2x2 of `estimate_did_bp()`
+   ran about 3 ms per cell in data.table overhead, so an effect-model call on
+   300 cells took 2 s. It now reads plain vectors, and `get_auxdata()`
+   computes the cohort positions once. Do not put a data.table call back into
+   the per-cell code (`development/profile_effect_model.R` times it).
+16. **A summary and a cohort with no comparison.** A summary of the second
+   stage takes its cells from every cell with an effect of the first event,
+   not from the cells that stay after the second stage. If a cohort has no
+   comparison, the summary is the average over the other cohorts, and one
+   warning names the summary, the cohort, and its share. With
+   `exper$fixed_target` it keeps its cohorts and is NA. A cohort with the
+   first event and a confounding event in the same period is out of every
+   summary by rule, with a count in a message. Before, a summary left such a
+   cohort out with no message.

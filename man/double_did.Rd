@@ -33,6 +33,8 @@ the first stage.}
 with `w_cell` or `w_mean`, a data.table with `target`, `estimate`,
   and `se`, with the covariance matrix of the targets as the attribute
   `vcov`. Else the estimates of `result_type`, as `fastdid()` returns them.
+  With an effect model, the attribute `effect_diag` holds the diagnostics of
+  the second stage, as in `fastdid(full = TRUE)`.
   A target that is not estimable is `NA`, with a warning that names the
   cohorts that have no comparison.
 }

@@ -20,7 +20,7 @@ Key `fastdid()` parameters:
 | `base_period` | `"universal"` or `"varying"` |
 | `covariatesvar`, `varycovariatesvar` | time-invariant and time-varying covariates |
 | `anticipation`, `anticipation2` | anticipation periods |
-| `exper` | experimental features, such as `filtervar` and `aggregate_scheme` |
+| `exper` | experimental features, such as `filtervar`, `aggregate_scheme`, and `overid_by` (the bins of the test of an effect model) |
 | `full` | returns the influence functions and the weights as well |
 | `parallel` | Unix parallelization through `mclapply` |
 
@@ -39,6 +39,7 @@ R/
 ├── aggregate_gt.R     the aggregation schemes and the influence of the aggregation weights
 ├── second_stage.R     the cell table, and the second stage as weights over first-stage cells
 ├── effect_model.R     the formula-based second stage: design, WLS, estimability, diagnostics
+├── effect_weight.R    the factored weights of an effect model, and the test of the model on bins
 ├── strata.R           the strata first stage from means, its influence function, combine_cells()
 ├── double_did.R       multiple events: the G-string label helpers and the coercion
 ├── sim_did.R          data simulation
@@ -64,6 +65,6 @@ fastdid()
 ## Dependencies
 
 - **Imports**: `data.table (>= 1.15.0)`, `stringr`, `BMisc`, `collapse`,
-  `dreamerr (>= 1.4.0)`, `parglm`, `ggplot2`
-- **Suggests**: `did`, `knitr`, `rmarkdown`, `parallel`, `tinytest`
+  `dreamerr (>= 1.4.0)`, `parglm`, `ggplot2`, `parallel`, `Matrix`
+- **Suggests**: `did`, `knitr`, `rmarkdown`, `tinytest`
 - **R**: >= 4.1.0
