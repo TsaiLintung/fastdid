@@ -30,6 +30,10 @@ Move an entry out of this file when it is resolved.
   under-coverage, add the delta-method term through the pseudo-inverse, as
   `get_weight_influence_param()` does for the share weights of the parallel
   scheme.
+  Chamberlain (1994, Appendix A.1) gives the term in closed form: it is zero
+  when the residuals of the fit cells are zero, and it grows with their squares.
+  It matters only for the pseudo-true value of a wrong model. The doubledid
+  cells and the shares can also covary, so the correction can need a cross term.
 
 - **`R/effect_model.R`, the filters of the fit set.** `double_control_option`
   and `control_option = "notyet"` restrict the control cohorts of the parallel
