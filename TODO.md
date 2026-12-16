@@ -73,6 +73,18 @@ Move an entry out of this file when it is resolved.
   from `quantile(boot_tv, 1 - p$alpha)`. Confirm that `alpha` is the right knob
   for the band, and that the band and the pointwise interval must share it.
 
+- **`get_effect_overid()`, the size of the bin test.** 77d84bf (1.1.1) moved the
+  over-identification test from every residual (it rejected a true model in about
+  half of the draws at N = 2,000) to the mean residual of bins (`exper$overid_by`).
+  Rerun the ordered-events Monte Carlo of `project/doubledid/scripts/5c-ordered-sim.R`
+  and record the rejection rate of the bin test under a true model.
+
+- **The share influence of a stacked fit.** It uses the fitted cells, so the standard
+  error assumes the model (documented under `effect_model` in `R/fastdid.R`, 2026-12-16).
+  Under a cohort-level misspecification the s.e. understates (Monte Carlo s.d. about
+  0.32 against an average s.e. of 0.19 at 10 replications). The fix, if wanted: take
+  the share influence from the raw cells.
+
 ## Simulation
 
 - **`R/sim_did.R`, `sim_did()`, the `vary_cov` branch.** Confirm that `xvar` is
