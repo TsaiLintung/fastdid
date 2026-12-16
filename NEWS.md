@@ -1,3 +1,10 @@
+# fastdid 1.1.1
+
+- The second stage of an effect model keeps its weights in factored form (class `fastdid_effect_weight`: the clean cells, plus the design rows, the pseudo-inverse, and the weighted transpose of each fit). The memory grows linearly with the cells, not with their square. `as.matrix()` gives the dense matrix. The estimates and the standard errors are unchanged
+- The design of an effect model is a sparse model matrix, and the estimability and leverage checks run in chunks of rows. Matrix is a new import
+- The over-identification test of an effect model tests the weighted mean residual of bins of fit cells, not every residual. A test of every residual inverts a noisy variance with as many dimensions as restrictions, and it rejected a true model in about half of the draws at N = 2,000. The `exper` option `overid_by` sets the bins (default: the last active event and its event time). A bin that the columns of the model span adds no restriction. `effect_diag$overid` also returns the mean residual and the standard error of each bin
+- `double_did()` returns the diagnostics of the effect model as the attribute `effect_diag`
+
 # fastdid 1.1.0
 
 - Separated the second stage from the first stage. The first stage is Callaway-Sant'Anna on the cohort label. The second stage reads the cell table only and returns weights over the first-stage cells (`R/second_stage.R`). Existing results are unchanged

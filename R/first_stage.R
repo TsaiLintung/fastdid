@@ -259,8 +259,9 @@ double_did <- function(fs, ..., w_cell = NULL, w_mean = NULL) {
   }
   p <- second_stage_params(fs$call, list(...))
   out <- run_double_did(fs, p, w_cell, w_mean)
-  if (!is.null(w_cell) || !is.null(w_mean)) return(out$result)
-  return(convert_targets(out$result, p, fs$time_info))
+  res <- if (!is.null(w_cell) || !is.null(w_mean)) out$result else convert_targets(out$result, p, fs$time_info)
+  setattr(res, "effect_diag", out$effect_diag)
+  return(res)
 }
 
 #' The second stage, then the targets, on one first stage.
@@ -489,7 +490,7 @@ custom_targets <- function(fs, cells, att, lin, p, w_cell, w_mean, ms) {
 #' @return the composed map.
 #' @noRd
 lin_compose <- function(lin, W2, cc2 = NULL) {
-  out <- list(W = if (is.null(lin$W)) W2 else W2 %*% lin$W,
+  out <- list(W = if (is.null(lin$W)) W2 else w_mult(W2, lin$W),
               Wm = if (is.null(lin$Wm)) NULL else W2 %*% lin$Wm,
               cc = if (is.null(lin$cc)) cc2 else lin$cc %*% t(W2))
   if (!is.null(lin$cc) && !is.null(cc2)) out$cc <- out$cc + cc2

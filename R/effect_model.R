@@ -32,10 +32,9 @@ get_effect_scheme <- function(cells, att, fs, p) {
   # the direct rows: a clean cell is the pure target effect, pre-periods included
   direct <- tab[clean1 == TRUE & is.finite(first)]
   direct[, `:=`(event = 1L, e = t - first, component = "direct", estimable = TRUE, leverage = 0, e_gap = 0,
-                xi = NA_integer_)]
+                xi = NA_integer_, dval = 1, xsign = NA_real_)]
   if (p$effect_fit %in% c("ordered", "state")) direct[, `:=`(level = L1, level_prev = 0)]
   rep_rows <- direct
-  det <- unit_rows(direct[, cell], K)
   fits <- list()
   xrows <- list()
 
@@ -50,7 +49,7 @@ get_effect_scheme <- function(cells, att, fs, p) {
     }
     X <- build_design(p$effect_model, long)
 
-    # fit each component, and collect the weight of each modeled row
+    # fit each component, and record the design row of each modeled row
     for (comp in unique(long[, component])) {
       in_comp <- long[, component == comp]
       lr <- long[in_comp]
@@ -60,18 +59,22 @@ get_effect_scheme <- function(cells, att, fs, p) {
       if (nrow(tr) == 0) next
       # a component with no clean cell identifies nothing
       if (!any(fit_long)) {
-        tr[, `:=`(estimable = FALSE, leverage = NA_real_, e_gap = NA_real_)]
+        tr[, `:=`(estimable = FALSE, leverage = NA_real_, e_gap = NA_real_, dval = NA_real_, xsign = NA_real_)]
         if (comp == "confound") tr[, `:=`(event = 1L, e = e1)]
         rep_rows <- rbind(rep_rows, tr, fill = TRUE)
-        det <- rbind(det, matrix(0, nrow(tr), K))
         next
       }
       # a stacked design sums the event rows of a cell
-      Xf <- rowsum(Xc[fit_long, , drop = FALSE], lr[fit_long, cell])
-      fit_cells <- as.integer(rownames(Xf))
+      fit_cells <- sort(unique(lr[fit_long, cell]))
+      S <- Matrix::sparseMatrix(i = match(lr[fit_long, cell], fit_cells), j = seq_len(sum(fit_long)), x = 1,
+                                dims = c(length(fit_cells), sum(fit_long)))
+      Xf <- S %*% Xc[fit_long, , drop = FALSE]
       fit <- wls_fit(Xf, as.vector(att)[fit_cells], tab[fit_cells, pg], p$exper$effect_tol)
       fit$cells <- fit_cells
       fit$component <- comp
+      # the bin of a fit cell for the test reads the row of its last active event
+      last <- lr[fit_long][order(cell, -event)][!duplicated(cell)]
+      fit$bin <- rep_len(as.character(last[, eval(parse(text = p$exper$overid_by))]), nrow(last))
       fits[[comp]] <- fit
 
       # the event-time gap to the last fit cell of the same cohort and event
@@ -81,45 +84,36 @@ get_effect_scheme <- function(cells, att, fs, p) {
       Xt <- Xc[match(tr[, lid], lr[, lid]), , drop = FALSE]
       if (comp == "state") { # the marginal effect of event k is the state after it minus the state before it
         prev <- match(tr[, lid_prev], lr[, lid])
-        Xp <- Xc[ifelse(is.na(prev), 1L, prev), , drop = FALSE]
-        Xp[is.na(prev), ] <- 0
+        Xp <- Matrix::Diagonal(x = as.numeric(!is.na(prev))) %*% Xc[ifelse(is.na(prev), 1L, prev), , drop = FALSE]
         Xt <- Xt - Xp
       }
       tr[, xi := .I]
       xrows[[comp]] <- Xt
 
-      det_comp <- matrix(0, nrow(tr), K)
       est <- rows_estimable(Xt, fit, p$exper$effect_tol)
-      B <- tcrossprod(Xt[est, , drop = FALSE], fit$pinv)
       lev <- rep(NA_real_, nrow(tr))
-      lev[est] <- rowSums(B * Xt[est, , drop = FALSE])
-      det_comp[est, fit$cells] <- B %*% fit$XtW
-      if (comp == "confound") { # the interacted target effect is the cell minus the confounding effect
-        det_comp[est, ] <- -det_comp[est, ]
-        own <- cbind(which(est), tr[["cell"]][est])
-        det_comp[own] <- det_comp[own] + 1
-      }
-      tr[, `:=`(estimable = est, leverage = lev)]
+      lev[est] <- rows_leverage(Xt[est, , drop = FALSE], fit)
+      # the interacted target effect of a confound row is the cell minus the confounding effect
+      confound <- comp == "confound"
+      tr[, `:=`(estimable = est, leverage = lev, dval = if (confound) 1 else NA_real_,
+                xsign = fifelse(est, if (confound) -1 else 1, NA_real_))]
       # the reported row is the effect of event 1, whichever component was modeled
-      if (comp == "confound") tr[, `:=`(event = 1L, e = e1)]
+      if (confound) tr[, `:=`(event = 1L, e = e1)]
       rep_rows <- rbind(rep_rows, tr, fill = TRUE)
-      det <- rbind(det, det_comp)
     }
   }
 
-  return(finish_effect_scheme(rep_rows, det, tab, fits, xrows, p, att, fs))
+  return(finish_effect_scheme(rep_rows, tab, fits, xrows, p, att, fs))
 }
 
 #' Order the reported rows, split the rows that are not estimable alone from
 #' them, and build the diagnostics.
 #' @noRd
-finish_effect_scheme <- function(rep_rows, det, tab, fits, xrows, p, att, fs) {
+finish_effect_scheme <- function(rep_rows, tab, fits, xrows, p, att, fs) {
   M <- 1L + length(p$cohortvar2)
   gcol <- paste0("G", seq_len(M))
-  rep_rows[, ri := .I]
   rep_rows[, prio := match(component, c("direct", "target", "confound", "joint", "state"))]
   do.call(setorderv, c(list(rep_rows), list(c("time", "mg", gcol, "event", "prio"))))
-  det <- det[rep_rows[, ri], , drop = FALSE]
 
   # the effect of event 1 of a cohort with a confounding event in the same period is in no target
   same <- rep_rows[, component != "direct" & event == 1L & first == gp]
@@ -136,15 +130,12 @@ finish_effect_scheme <- function(rep_rows, det, tab, fits, xrows, p, att, fs) {
             "check that some cohort has the first event at a different time than the confounding events.")
   }
 
-  det_keep <- det[keep, , drop = FALSE]
-  colnames(det_keep) <- tab[, paste0(G, ".", time)]
-  rownames(det_keep) <- rep_rows[keep, paste0(G, ".", time, ".", event)]
-
+  weight <- effect_weight(rep_rows[keep], fits, xrows, tab)
   diag <- list(
-    weights = det_keep,
+    weights = weight,
     cells = rep_rows[, .(G, time, event, component, estimable, leverage, e_gap)],
     fit = lapply(fits, function(f) fit_summary(f, att, tab)),
-    overid = lapply(fits, get_effect_overid, fs)
+    overid = lapply(fits, function(f) get_effect_overid(f, fs, f$bin))
   )
 
   # the levels of a switch serve a custom aggregation, for example one target per move
@@ -152,8 +143,30 @@ finish_effect_scheme <- function(rep_rows, det, tab, fits, xrows, p, att, fs) {
   if (!allNA(p$exper$event_level)) out_cols <- c(out_cols, "level", "level_prev")
   out <- rep_rows[keep, out_cols, with = FALSE]
   missing <- rep_rows[!estimable & !same, c(out_cols, "cell", "xi"), with = FALSE]
-  return(list(group_time = out, es_det_weight = det_keep, es_sto_weight = det_keep * 0, missing = missing,
+  return(list(group_time = out, es_det_weight = weight, es_sto_weight = NULL, missing = missing,
               miss = list(X = xrows, fits = fits), diag = diag))
+}
+
+#' The factored weights of the reported rows, from the design row of each one.
+#' @noRd
+effect_weight <- function(rows, fits, xrows, tab) {
+  n <- nrow(rows)
+  K <- nrow(tab)
+  d <- rows[, which(!is.na(dval))]
+  D <- Matrix::sparseMatrix(i = d, j = rows[d, cell], x = rows[d, dval], dims = c(n, K))
+  terms <- list()
+  for (comp in names(fits)) {
+    fit <- fits[[comp]]
+    r <- rows[, which(component == comp & !is.na(xsign))]
+    if (!length(r)) next
+    # a row of the selection matrix carries the sign of the row
+    Sel <- Matrix::sparseMatrix(i = r, j = seq_along(r), x = rows[r, xsign], dims = c(n, length(r)))
+    tw <- Matrix::summary(fit$XtW)
+    C <- Matrix::sparseMatrix(i = tw$i, j = fit$cells[tw$j], x = tw$x, dims = c(ncol(fit$X), K))
+    terms[[comp]] <- list(X = Sel %*% xrows[[comp]][rows[r, xi], , drop = FALSE], P = fit$pinv, C = C)
+  }
+  return(new_effect_weight(D, terms, rows = rows[, paste0(G, ".", time, ".", event)],
+                           cols = tab[, paste0(G, ".", time)]))
 }
 
 #' Say how many cohorts are out of every target because the first event and a
@@ -352,12 +365,12 @@ build_design <- function(formula, long) {
   }
   X <- tryCatch({
     mf <- stats::model.frame(formula, data = long, na.action = stats::na.pass)
-    stats::model.matrix(formula, mf)
+    Matrix::sparse.model.matrix(formula, mf)
   }, error = function(err) {
     stop("the effect model cannot be built: ", conditionMessage(err),
          ". an event time `e2..eM` is infinite for a cohort without that event; use `e` and `gown`.")
   })
-  if (any(!is.finite(X))) {
+  if (any(!is.finite(X@x))) {
     stop("the effect model has a non-finite regressor. an event time `e2..eM` is infinite for a cohort ",
          "without that event; use `e` and `gown`, which refer to the modeled event.")
   }
@@ -375,15 +388,16 @@ build_design <- function(formula, long) {
 #'   `fitted`, `resid`.
 #' @noRd
 wls_fit <- function(X, y, w, tol) {
-  A <- crossprod(X, X * w)
+  XtW <- Matrix::t(X) %*% Matrix::Diagonal(x = w)
+  A <- as.matrix(XtW %*% X)
   s <- svd(A)
   keep <- s$d > tol * max(s$d, .Machine$double.eps)
   V <- s$v[, keep, drop = FALSE]
   pinv <- V %*% (t(V) / s$d[keep])
-  coef <- as.vector(pinv %*% crossprod(X, w * y))
+  coef <- as.vector(pinv %*% as.vector(XtW %*% y))
   fitted <- as.vector(X %*% coef)
-  list(pinv = pinv, rank = sum(keep), V = V, X = X, w = w, XtW = t(X) * rep(w, each = ncol(X)), y = y,
-       coef = stats::setNames(coef, colnames(X)), fitted = fitted, resid = y - fitted)
+  return(list(pinv = pinv, rank = sum(keep), V = V, X = X, w = w, XtW = XtW, y = y,
+              coef = stats::setNames(coef, colnames(X)), fitted = fitted, resid = y - fitted))
 }
 
 #' Is the regressor row in the row space of the fit design?
@@ -393,16 +407,43 @@ is_estimable <- function(x, fit, tol) {
 }
 
 #' Is each row of `X` in the row space of the fit design?
+#'
+#' The columns of `V` are orthonormal, so the squared distance of a row to the
+#' row space is its squared norm minus the squared norm of its projection. The
+#' rows go in chunks, because `X V` is dense.
 #' @noRd
 rows_estimable <- function(X, fit, tol) {
-  r <- X - tcrossprod(X %*% fit$V, fit$V)
-  return(sqrt(rowSums(r^2)) <= sqrt(tol) * pmax(1, sqrt(rowSums(X^2))))
+  out <- logical(nrow(X))
+  for (i in row_chunks(nrow(X))) {
+    x <- X[i, , drop = FALSE]
+    nx <- Matrix::rowSums(x^2)
+    r2 <- pmax(nx - rowSums(as.matrix(x %*% fit$V)^2), 0)
+    out[i] <- sqrt(r2) <= sqrt(tol) * pmax(1, sqrt(nx))
+  }
+  return(out)
+}
+
+#' The leverage `x' P x` of each row of `X`, in chunks.
+#' @noRd
+rows_leverage <- function(X, fit) {
+  out <- numeric(nrow(X))
+  for (i in row_chunks(nrow(X))) {
+    x <- X[i, , drop = FALSE]
+    out[i] <- Matrix::rowSums(as.matrix(x %*% fit$pinv) * x)
+  }
+  return(out)
+}
+
+#' The row indices in chunks of at most `size`.
+#' @noRd
+row_chunks <- function(n, size = 20000L) {
+  return(split(seq_len(n), ceiling(seq_len(n) / size)))
 }
 
 #' The weight of each fit cell in the imputed value `x' beta`.
 #' @noRd
 impute_weights <- function(x, fit) {
-  return(as.vector(crossprod(fit$pinv %*% x, fit$XtW)))
+  return(as.vector(crossprod(fit$pinv %*% as.vector(x), fit$XtW)))
 }
 
 #' The weights of the first-stage cells in a weighted sum of rows that are not
@@ -423,7 +464,7 @@ impute_sum <- function(miss, rows, a, K, tol) {
     fit <- miss$fits[[comp]]
     if (is.null(fit)) return(NULL)
     i <- which(rows[, component] == comp)
-    x <- colSums(miss$X[[comp]][rows[i, xi], , drop = FALSE] * a[i])
+    x <- Matrix::colSums(miss$X[[comp]][rows[i, xi], , drop = FALSE] * a[i])
     if (!is_estimable(x, fit, tol)) return(NULL)
     w <- impute_weights(x, fit)
     if (comp == "confound") { # the interacted target effect is the cell minus the confounding effect
@@ -434,14 +475,6 @@ impute_sum <- function(miss, rows, a, K, tol) {
     }
   }
   return(out)
-}
-
-#' Rows of the identity, one per direct cell.
-#' @noRd
-unit_rows <- function(cells, K) {
-  m <- matrix(0, length(cells), K)
-  m[cbind(seq_along(cells), cells)] <- 1
-  m
 }
 
 # diagnostics ------------------------------------------------------------------

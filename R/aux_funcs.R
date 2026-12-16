@@ -4,7 +4,8 @@
 #' @noRd
 exper_arg_names <- function() {
   return(c("filtervar", "filtervar_post", "only_balance_2by2", "aggregate_scheme",
-           "max_control_cohort_diff", "only_est_min", "only_est_max", "effect_tol", "event_level", "fixed_target"))
+           "max_control_cohort_diff", "only_est_min", "only_est_max", "effect_tol", "event_level", "fixed_target",
+           "overid_by"))
 }
 
 get_exper_default <- function(exper, exper_args){
@@ -20,6 +21,9 @@ get_exper_default <- function(exper, exper_args){
   }
   if(is.na(exper$effect_tol)){
     exper$effect_tol <- 1e-7
+  }
+  if(is.na(exper$overid_by)){
+    exper$overid_by <- "paste(event, e)"
   }
   if(is.na(exper$fixed_target)){
     exper$fixed_target <- FALSE

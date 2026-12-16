@@ -48,33 +48,34 @@ get_cell_table <- function(gt_result, aux, p) {
 second_stage <- function(fs, p) {
   cells <- fs$cells
   att <- fs$att
-  if (p$effect_kind == "parallel") {
-    sch <- get_es_scheme(cells, p)
-  } else {
-    sch <- get_effect_scheme(cells, att, fs, p)
-  }
-  det_weight <- as.matrix(sch$es_det_weight)
-  sto_weight <- as.matrix(sch$es_sto_weight)
-  es_weight <- det_weight + sto_weight
-
   # the share weights are signed, and each period is normalized on its own
   cc <- NULL
-  if (any(sto_weight != 0)) {
-    pre_cells <- copy(cells)
-    pre_cells[, pg := NULL] # get_weight_influence merges the shares itself
-    cc <- get_weight_influence(att, pre_cells, sto_weight, fs, p, by_period = TRUE)
+  if (p$effect_kind == "parallel") {
+    sch <- get_es_scheme(cells, p)
+    sto_weight <- as.matrix(sch$es_sto_weight)
+    es_weight <- as.matrix(sch$es_det_weight) + sto_weight
+    if (any(sto_weight != 0)) {
+      pre_cells <- copy(cells)
+      pre_cells[, pg := NULL] # get_weight_influence merges the shares itself
+      cc <- get_weight_influence(att, pre_cells, sto_weight, fs, p, by_period = TRUE)
+    }
+    att <- es_weight %*% att
+  } else {
+    # the weights of an effect model are factored and have no share part
+    sch <- get_effect_scheme(cells, att, fs, p)
+    es_weight <- sch$es_det_weight
+    att <- ew_apply(es_weight, att)
   }
 
   out_cells <- sch$group_time
   missing <- sch$missing
-  att <- es_weight %*% att
 
   # a stacked fit reports every event; the event-1 rows serve the other result types
   if ("event" %in% names(out_cells) && p$result_type != "dynamic_event" && is.na(p$exper$aggregate_scheme)) {
     keep <- out_cells[, event == 1L]
     out_cells <- out_cells[keep]
     att <- att[keep, , drop = FALSE]
-    es_weight <- es_weight[keep, , drop = FALSE]
+    es_weight <- if (inherits(es_weight, "fastdid_effect_weight")) ew_rows(es_weight, keep) else es_weight[keep, , drop = FALSE]
     if (!is.null(cc)) cc <- cc[, keep, drop = FALSE]
     missing <- missing[event == 1L]
   }

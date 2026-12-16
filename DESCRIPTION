@@ -1,8 +1,8 @@
 Package: fastdid
 Type: Package
 Title: Fast Staggered Difference-in-Difference Estimators
-Version: 1.1.0
-Date: 2026-09-15
+Version: 1.1.1
+Date: 2026-12-16
 Authors@R: c(
   person("Lin-Tung","Tsai",
          role = c("aut", "cre", "cph"),
@@ -25,7 +25,8 @@ Imports:
     dreamerr (>= 1.4.0),
     parglm,
     ggplot2,
-    parallel
+    parallel,
+    Matrix
 Suggests: 
     did,
     knitr,

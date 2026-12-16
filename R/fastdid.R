@@ -54,6 +54,7 @@
 #' @importFrom parallel mclapply
 #' @importFrom BMisc multiplier_bootstrap
 #' @importFrom utils head
+#' @importFrom Matrix sparseMatrix
 #' @return A data.table containing the estimated treatment effects and standard errors or a list of all results when `full == TRUE`.
 #' @export
 #'

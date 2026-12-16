@@ -84,7 +84,16 @@ expect_true(all(c("G", "time", "event", "component", "estimable", "leverage", "e
             info = "diagnostics: cell table columns")
 expect_equal(diag$cells[component == "target", e_gap], 1:4, info = "diagnostics: extrapolation gap in event time")
 expect_equal(length(diag$fit$target$residuals$resid), diag$fit$target$n_fit, info = "diagnostics: one residual per fit cell")
-expect_equal(diag$overid$target$df, diag$fit$target$n_fit - diag$fit$target$rank, info = "diagnostics: over-identification df")
+ov <- diag$overid$target
+expect_true(ov$df > 0 && ov$df <= min(nrow(ov$bins), diag$fit$target$n_fit - diag$fit$target$rank),
+            info = "diagnostics: the test has at most one restriction per bin and per free residual")
+expect_equal(sum(ov$bins$n_cells), diag$fit$target$n_fit, info = "diagnostics: every fit cell is in one bin")
+ov_one <- run(dt_poly, result_type = "group_group_time", cohortvar2 = "G2", effect_model = ~ factor(gvec) + poly(e, 2),
+              full = TRUE, exper = list(overid_by = "'all'"))$effect_diag$y$overid$target
+expect_equal(nrow(ov_one$bins), 1L, info = "diagnostics: overid_by sets the bins")
+w_dense <- as.matrix(diag$weights)
+expect_equal(as.vector(w_dense %*% res_poly$gt_estimate$y$att), res_poly$estimate$att, tolerance = 1e-10,
+             info = "diagnostics: the dense weights reproduce the reported cells")
 expect_true(diag$overid$target$pvalue > 0.01, info = "diagnostics: the correct model is not rejected")
 
 # rank deficiency and validation ----------------------------------------------
