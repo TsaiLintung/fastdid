@@ -136,13 +136,13 @@ get_did_setup <- function(g, t, base_period, aux, p){
   did_setup <- rep(NA, aux$id_size)
   if(allNA(p$cohortvar2) || p$anticipation == p$anticipation2){
     # one horizon for every event, so the cohorts in range are contiguous after the sort
-    control_pos <- get_control_pos(aux$cohort_sizes, min_control_cohort, max_control_cohort)
+    control_pos <- get_control_pos(aux, min_control_cohort, max_control_cohort)
   } else {
     # each event has its own horizon, so screen the cohorts one by one
-    control_pos <- get_control_pos_event(aux$cohort_sizes, t, base_period, max_control_cohort, p)
+    control_pos <- get_control_pos_event(aux, t, base_period, max_control_cohort, p)
   }
   did_setup[control_pos] <- 0
-  did_setup[get_treat_pos(aux$cohort_sizes, g)] <- 1 #treated cannot be controls, assign treated after control to overwrite
+  did_setup[get_treat_pos(aux, g)] <- 1 #treated cannot be controls, assign treated after control to overwrite
   
   if(!is.na(p$exper$filtervar)){
     did_setup[!aux$filters[[base_period]]] <- NA #only use units with filter == TRUE at base period
@@ -168,25 +168,24 @@ get_did_setup <- function(g, t, base_period, aux, p){
 #' @return a list: `min` and `max`.
 #' @noRd
 get_control_range <- function(g_first, t, base_period, aux, p){
-  treated_first <- ming(aux$cohorts)
-  treated_first <- treated_first[is.finite(treated_first)]
   min_control_cohort <- if(p$control_option == "never") rep(Inf, length(t)) else pmax(t, base_period)+p$anticipation+1
-  max_control_cohort <- rep(if(p$control_option == "notyet") max(treated_first) else Inf, length(t))
+  max_control_cohort <- rep(if(p$control_option == "notyet") aux$max_treated_first else Inf, length(t))
   if(!is.na(p$exper$max_control_cohort_diff)){
     max_control_cohort <- pmin(g_first+p$exper$max_control_cohort_diff, max_control_cohort)
   }
   return(list(min = min_control_cohort, max = max_control_cohort))
 }
 
-get_control_pos <- function(cohort_sizes, start_cohort, end_cohort = start_cohort){
-  start <- cohort_sizes[ming(G) < start_cohort, sum(cohort_size)]+1 
-  end <- cohort_sizes[ming(G) <= end_cohort, sum(cohort_size)]
+get_control_pos <- function(aux, start_cohort, end_cohort = start_cohort){
+  size <- aux$cohort_sizes[["cohort_size"]]
+  start <- sum(size[aux$cohort_first < start_cohort])+1
+  end <- sum(size[aux$cohort_first <= end_cohort])
   
   # Validate sequence parameters
   if(start > end || start <= 0 || end <= 0){
     return(c())  # Return empty vector when no valid control cohorts
   }
-  return(seq(start, end, by = 1))
+  return(start:end)
 }
 
 #' Control positions when the events have different anticipation horizons.
@@ -196,46 +195,45 @@ get_control_pos <- function(cohort_sizes, start_cohort, end_cohort = start_cohor
 #' confounding events use `anticipation2`. The cohorts in range are not
 #' contiguous after the sort, so screen them one by one.
 #'
-#' @param cohort_sizes the cohort table, in the order of the unit array.
+#' @param aux the aux data: the cohort dates and the end of each cohort block.
 #' @param t,base_period the two periods of the 2x2.
 #' @param max_control_cohort the not-yet-treated upper bound.
 #' @return the positions of the control units in the unit array.
 #' @noRd
-get_control_pos_event <- function(cohort_sizes, t, base_period, max_control_cohort, p){
-  GG <- cohort_sizes[, G]
+get_control_pos_event <- function(aux, t, base_period, max_control_cohort, p){
   last <- max(t, base_period)
 
   if(p$control_option == "never"){
-    keep <- is.infinite(ming(GG))
+    keep <- is.infinite(aux$cohort_first)
   } else {
-    keep <- g1(GG) > last + p$anticipation
+    keep <- aux$cohort_dates[, 1] > last + p$anticipation
     M <- 1L + length(p$cohortvar2)
     for(d in 2:M){
-      keep <- keep & (gd(GG, d) > last + p$anticipation2)
+      keep <- keep & (aux$cohort_dates[, d] > last + p$anticipation2)
     }
   }
-  keep <- keep & (ming(GG) <= max_control_cohort)
+  keep <- keep & (aux$cohort_first <= max_control_cohort)
   if(!any(keep)){return(c())}
 
   # each cohort is one contiguous block of the unit array
-  end <- cumsum(cohort_sizes[, cohort_size])
-  start <- end - cohort_sizes[, cohort_size] + 1
-  return(unlist(lapply(which(keep), function(i) seq(start[i], end[i]))))
+  end <- aux$cohort_end
+  start <- end - aux$cohort_sizes[["cohort_size"]] + 1
+  return(unlist(lapply(which(keep), function(i) start[i]:end[i])))
 }
 
-get_treat_pos <- function(cohort_sizes, treat_cohort){ #need to separate for double did to match exact g-g-t
-  index <- which(cohort_sizes[,G] == treat_cohort)
+get_treat_pos <- function(aux, treat_cohort){ #need to separate for double did to match exact g-g-t
+  index <- which(aux$cohort_G == treat_cohort)
   if(length(index) == 0){
     stop("Cohort ", treat_cohort, " not found in cohort_sizes")
   }
-  start <- ifelse(index == 1, 1, cohort_sizes[1:(index-1), sum(cohort_size)]+1)
-  end <- cohort_sizes[1:index, sum(cohort_size)]
+  end <- aux$cohort_end[index]
+  start <- end - aux$cohort_sizes[["cohort_size"]][index] + 1
   
   # Validate sequence parameters
   if(start > end || start <= 0 || end <= 0){
     return(c())  # Return empty vector when no valid treat positions
   }
-  return(seq(start, end, by = 1))
+  return(start:end)
 }
 
 get_covvars <- function(base_period, t, aux, p){

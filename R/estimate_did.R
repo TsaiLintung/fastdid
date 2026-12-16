@@ -1,22 +1,22 @@
 estimate_did <- function(dt_did, covvars, p, cache){
-  
-  #estimate did
-  param <- as.list(environment())
+  # a direct call: do.call() would put the data into the call stack of every warning
   if(!p$allow_unbalance_panel){
-    result <- do.call(estimate_did_bp, param)
+    result <- estimate_did_bp(dt_did, covvars, p, cache)
   } else {
-    result <- do.call(estimate_did_rc, param)
+    result <- estimate_did_rc(dt_did, covvars, p, cache)
   }
   return(result)
 }
 
+# the 2x2 runs once per cell, so it reads plain vectors: a data.table call costs more than the arithmetic
 estimate_did_bp <- function(dt_did, covvars, p, cache){
   
   # preprocess --------
-  oldn <- dt_did[, .N]
-  data_pos <-  which(dt_did[, !is.na(D)])
-  dt_did <- dt_did[data_pos]
-  n <- dt_did[, .N]
+  oldn <- nrow(dt_did)
+  data_pos <- which(!is.na(dt_did[["D"]]))
+  D <- dt_did[["D"]][data_pos]
+  weights <- dt_did[["weights"]][data_pos]
+  n <- length(data_pos)
   
   if(is.matrix(covvars)){
     ipw <- p$control_type %in% c("ipw", "dr") 
@@ -32,9 +32,9 @@ estimate_did_bp <- function(dt_did, covvars, p, cache){
   if(ipw){
     if(is.null(cache)){ #if no cache, calcuate ipw
       #estimate the logit
-      prop_score_est <- suppressWarnings(parglm::parglm.fit(covvars, dt_did[, D],
+      prop_score_est <- suppressWarnings(parglm::parglm.fit(covvars, D,
                                                     family = stats::binomial(),
-                                                    weights = dt_did[, weights],
+                                                    weights = weights,
                                                     control = parglm::parglm.control(nthreads = ifelse(p$parallel, 1, getDTthreads())),
                                                     intercept = FALSE))
       class(prop_score_est) <- "glm" #trick the vcov function to think that this is a glm object to dispatch the write method
@@ -60,11 +60,10 @@ estimate_did_bp <- function(dt_did, covvars, p, cache){
       logit_coef <- NA #won't be needing the approximate cache
     }
 
-    #get the results into the main did dt
-    dt_did[, ps := prop_score_fit]
-    dt_did[, treat_ipw_weight := weights*D]
-    dt_did[, cont_ipw_weight := weights*ps*(1-D)/(1-ps)]
-    if(max(dt_did[, cont_ipw_weight]) > 100){warning("extreme IPW weights detected (max: ", round(max(dt_did[, cont_ipw_weight]), 2), "), estimates may be unstable")}
+    ps <- prop_score_fit
+    treat_ipw_weight <- weights*D
+    cont_ipw_weight <- weights*ps*(1-D)/(1-ps)
+    if(max(cont_ipw_weight) > 100){warning("extreme IPW weights detected (max: ", round(max(cont_ipw_weight), 2), "), estimates may be unstable")}
 
   } else {
 
@@ -72,41 +71,40 @@ estimate_did_bp <- function(dt_did, covvars, p, cache){
     logit_coef <- NA
     hess <- NA
 
-    dt_did[, treat_ipw_weight := weights*D]
-    dt_did[, cont_ipw_weight := weights*(1-D)]
+    treat_ipw_weight <- weights*D
+    cont_ipw_weight <- weights*(1-D)
 
   }
 
   #delta y is needed for PR
-  dt_did[, delta_y := post.y-pre.y]
+  delta_y <- dt_did[["post.y"]][data_pos]-dt_did[["pre.y"]][data_pos]
 
   # or --------
 
   if(or){
 
 
-    control_bool <- dt_did[, D==0]
-    reg_coef <- stats::coef(stats::lm.wfit(x = covvars[control_bool,], y = dt_did[control_bool,delta_y],
-                                           w = dt_did[control_bool,weights]))
+    control_bool <- D==0
+    reg_coef <- stats::coef(stats::lm.wfit(x = covvars[control_bool,], y = delta_y[control_bool],
+                                           w = weights[control_bool]))
 
     if(anyNA(reg_coef)){
       stop("some outcome regression resulted in NA coefficients, likely cause by perfect colinearity")
     }
 
     #the control function from outcome regression
-    dt_did[, or_delta := as.vector(tcrossprod(reg_coef, covvars))]
-
+    or_delta <- as.vector(tcrossprod(reg_coef, covvars))
   } else {
-    dt_did[, or_delta := 0]
+    or_delta <- rep(0, n)
   }
 
   #did --------
 
-  dt_did[, att_treat := treat_ipw_weight*(delta_y-or_delta)] #minus the OR adjust
-  dt_did[, att_cont := cont_ipw_weight*(delta_y-or_delta)]
+  att_treat <- treat_ipw_weight*(delta_y-or_delta) #minus the OR adjust
+  att_cont <- cont_ipw_weight*(delta_y-or_delta)
 
-  weighted_treat_delta <- dt_did[,sum(att_treat)/sum(treat_ipw_weight)]
-  weighted_cont_delta <- dt_did[,sum(att_cont)/sum(cont_ipw_weight)]
+  weighted_treat_delta <- sum(att_treat)/sum(treat_ipw_weight)
+  weighted_cont_delta <- sum(att_cont)/sum(cont_ipw_weight)
 
   att <- weighted_treat_delta - weighted_cont_delta
   
@@ -115,9 +113,9 @@ estimate_did_bp <- function(dt_did, covvars, p, cache){
   # influence from ipw
   if(ipw){
 
-    M2 <- colMeans(dt_did[, cont_ipw_weight*(delta_y-weighted_cont_delta-or_delta)] * covvars)
+    M2 <- colMeans(cont_ipw_weight*(delta_y-weighted_cont_delta-or_delta) * covvars)
 
-    score_ps <- dt_did[, weights*(D-ps)] * covvars
+    score_ps <- weights*(D-ps) * covvars
     
     asym_linear_ps <- score_ps %*% hess
 
@@ -128,11 +126,11 @@ estimate_did_bp <- function(dt_did, covvars, p, cache){
 
   if(or){
 
-    M1 <- colMeans(dt_did[, treat_ipw_weight] * covvars)
-    M3 <- colMeans(dt_did[, cont_ipw_weight] * covvars)
+    M1 <- colMeans(treat_ipw_weight * covvars)
+    M3 <- colMeans(cont_ipw_weight * covvars)
 
-    or_x <- dt_did[, weights*(1-D)] * covvars
-    or_ex <- dt_did[, weights*(1-D)*(delta_y - or_delta)] * covvars
+    or_x <- weights*(1-D) * covvars
+    or_ex <- weights*(1-D)*(delta_y - or_delta) * covvars
     XpX <- crossprod(or_x, covvars)/n
 
     #calculate alrw = eX (XpX)^-1 by solve XpX*alrw = ex, much faster since avoided inv
@@ -150,14 +148,14 @@ estimate_did_bp <- function(dt_did, covvars, p, cache){
   }
 
   # influence from did
-  inf_cont_did <- dt_did[, att_cont - cont_ipw_weight*weighted_cont_delta]
-  inf_treat_did <-  dt_did[, (att_treat - treat_ipw_weight*weighted_treat_delta)]
+  inf_cont_did <- att_cont - cont_ipw_weight*weighted_cont_delta
+  inf_treat_did <- att_treat - treat_ipw_weight*weighted_treat_delta
 
   # the residuals are centered on the estimated group means, which deflates the
   # plug-in variance by (m-1)/m for a group of m effective units. inflate by the
   # Kish effective size of each group, else small cells under-cover.
-  ess_treat <- dt_did[, sum(treat_ipw_weight)^2/sum(treat_ipw_weight^2)]
-  ess_cont <- dt_did[, sum(cont_ipw_weight)^2/sum(cont_ipw_weight^2)]
+  ess_treat <- sum(treat_ipw_weight)^2/sum(treat_ipw_weight^2)
+  ess_cont <- sum(cont_ipw_weight)^2/sum(cont_ipw_weight^2)
 
   # a group of one effective unit has a zero residual, so its variance is not
   # estimable and the cell must be skipped
@@ -168,8 +166,8 @@ estimate_did_bp <- function(dt_did, covvars, p, cache){
   inf_cont_did <- inf_cont_did * sqrt(ess_cont/(ess_cont-1))
 
   #get overall influence function
-  inf_cont <- (inf_cont_did+inf_cont_ipw+inf_cont_or)/dt_did[, mean(cont_ipw_weight)]
-  inf_treat <- (inf_treat_did+inf_treat_or)/dt_did[,mean(treat_ipw_weight)]
+  inf_cont <- (inf_cont_did+inf_cont_ipw+inf_cont_or)/mean(cont_ipw_weight)
+  inf_treat <- (inf_treat_did+inf_treat_or)/mean(treat_ipw_weight)
   inf_func_no_na <- inf_treat - inf_cont
 
   #post process (fill zeros for irrelevant ones)

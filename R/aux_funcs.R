@@ -154,6 +154,13 @@ get_auxdata <- function(dt, p){
   
   cohorts <- dt_inv[, unique(G)]
   cohort_sizes <- dt_inv[, .(cohort_size = .N) , by = G]
+  # the per-cell control selection reads these, so the cohort strings are parsed once
+  cohort_G <- cohort_sizes[, G]
+  cohort_first <- ming(cohort_G)
+  cohort_end <- cumsum(cohort_sizes[, cohort_size])
+  cohort_dates <- sapply(seq_len(1L + length(stats::na.omit(p$cohortvar2))), function(d) gd(cohort_G, d))
+  cohort_dates <- matrix(cohort_dates, nrow = length(cohort_G))
+  max_treated_first <- max(cohort_first[is.finite(cohort_first)], -Inf)
   
   # the optional columns
   varycovariates <- list()

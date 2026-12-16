@@ -89,19 +89,15 @@ get_effect_scheme <- function(cells, att, fs, p) {
       xrows[[comp]] <- Xt
 
       det_comp <- matrix(0, nrow(tr), K)
-      est <- logical(nrow(tr))
+      est <- rows_estimable(Xt, fit, p$exper$effect_tol)
+      B <- tcrossprod(Xt[est, , drop = FALSE], fit$pinv)
       lev <- rep(NA_real_, nrow(tr))
-      for (i in seq_len(nrow(tr))) {
-        x <- Xt[i, ]
-        est[i] <- is_estimable(x, fit, p$exper$effect_tol)
-        if (!est[i]) next
-        lev[i] <- as.numeric(t(x) %*% fit$pinv %*% x)
-        w <- impute_weights(x, fit)
-        det_comp[i, fit$cells] <- w
-        if (comp == "confound") { # the interacted target effect is the cell minus the confounding effect
-          det_comp[i, ] <- -det_comp[i, ]
-          det_comp[i, tr[i, cell]] <- det_comp[i, tr[i, cell]] + 1
-        }
+      lev[est] <- rowSums(B * Xt[est, , drop = FALSE])
+      det_comp[est, fit$cells] <- B %*% fit$XtW
+      if (comp == "confound") { # the interacted target effect is the cell minus the confounding effect
+        det_comp[est, ] <- -det_comp[est, ]
+        own <- cbind(which(est), tr[["cell"]][est])
+        det_comp[own] <- det_comp[own] + 1
       }
       tr[, `:=`(estimable = est, leverage = lev)]
       # the reported row is the effect of event 1, whichever component was modeled
@@ -375,7 +371,8 @@ build_design <- function(formula, long) {
 #' The singular values below `tol` times the largest are treated as zero. The
 #' right singular vectors that remain span the row space of the design, which
 #' the estimability check reads.
-#' @return a list: `pinv`, `rank`, `V`, `X`, `w`, `y`, `coef`, `fitted`, `resid`.
+#' @return a list: `pinv`, `rank`, `V`, `X`, `w`, `XtW` (the weighted transpose), `y`, `coef`,
+#'   `fitted`, `resid`.
 #' @noRd
 wls_fit <- function(X, y, w, tol) {
   A <- crossprod(X, X * w)
@@ -385,21 +382,27 @@ wls_fit <- function(X, y, w, tol) {
   pinv <- V %*% (t(V) / s$d[keep])
   coef <- as.vector(pinv %*% crossprod(X, w * y))
   fitted <- as.vector(X %*% coef)
-  list(pinv = pinv, rank = sum(keep), V = V, X = X, w = w, y = y,
+  list(pinv = pinv, rank = sum(keep), V = V, X = X, w = w, XtW = t(X) * rep(w, each = ncol(X)), y = y,
        coef = stats::setNames(coef, colnames(X)), fitted = fitted, resid = y - fitted)
 }
 
 #' Is the regressor row in the row space of the fit design?
 #' @noRd
 is_estimable <- function(x, fit, tol) {
-  r <- x - fit$V %*% crossprod(fit$V, x)
-  sqrt(sum(r^2)) <= sqrt(tol) * max(1, sqrt(sum(x^2)))
+  return(rows_estimable(matrix(x, nrow = 1), fit, tol))
+}
+
+#' Is each row of `X` in the row space of the fit design?
+#' @noRd
+rows_estimable <- function(X, fit, tol) {
+  r <- X - tcrossprod(X %*% fit$V, fit$V)
+  return(sqrt(rowSums(r^2)) <= sqrt(tol) * pmax(1, sqrt(rowSums(X^2))))
 }
 
 #' The weight of each fit cell in the imputed value `x' beta`.
 #' @noRd
 impute_weights <- function(x, fit) {
-  as.vector(crossprod(fit$pinv %*% x, t(fit$X) * rep(fit$w, each = ncol(fit$X))))
+  return(as.vector(crossprod(fit$pinv %*% x, fit$XtW)))
 }
 
 #' The weights of the first-stage cells in a weighted sum of rows that are not
@@ -466,7 +469,7 @@ fit_summary <- function(fit, att, tab) {
 #' @noRd
 get_effect_overid <- function(fit, fs) {
   n <- length(fit$cells)
-  H <- fit$X %*% fit$pinv %*% (t(fit$X) * rep(fit$w, each = ncol(fit$X)))
+  H <- fit$X %*% fit$pinv %*% fit$XtW
   R <- diag(n) - H
   W <- matrix(0, n, nrow(fs$cells))
   W[, fit$cells] <- R
