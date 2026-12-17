@@ -60,6 +60,7 @@ get_effect_scheme <- function(cells, att, fs, p) {
       if (nrow(tr) == 0) next
       # a component with no clean cell identifies nothing
       if (!any(fit_long)) {
+        tr <- tr[!duplicated(cell)]
         tr[, `:=`(estimable = FALSE, leverage = NA_real_, e_gap = NA_real_, dval = NA_real_,
                   xsign = NA_real_)]
         if (comp == "confound") tr[, `:=`(event = 1L, e = e1)]
@@ -85,6 +86,14 @@ get_effect_scheme <- function(cells, att, fs, p) {
       tr <- merge(tr, own_max, by = c("G", "event"), all.x = TRUE, sort = FALSE)
       tr[, e_gap := pmax(e - emax, 0)]
       Xt <- Xc[match(tr[, lid], lr[, lid]), , drop = FALSE]
+      if (comp == "confound") { # the confounding effect of a cell is the sum of its event rows
+        tr[, e_gap := max(e_gap), by = cell]
+        tr_cells <- unique(tr[, cell])
+        St <- Matrix::sparseMatrix(i = match(tr[, cell], tr_cells), j = seq_len(nrow(tr)), x = 1,
+                                   dims = c(length(tr_cells), nrow(tr)))
+        Xt <- St %*% Xt
+        tr <- tr[!duplicated(cell)]
+      }
       if (comp == "state") { # the marginal effect of event k is the state after it minus the state before it
         prev <- match(tr[, lid_prev], lr[, lid])
         has_prev <- !is.na(prev)
@@ -269,10 +278,9 @@ set_switch_features <- function(r, k, p) {
 #' One row per cell and modeled component, for the separate fit.
 #'
 #' The target component has one row per cell where event 1 is active. Its fit
-#' set is the clean cells. The confounding component has one row per cell where
-#' a confounding event is active. Its fit set is the cells before event 1.
-#' `gactive` is the confounding profile active at `t`, so a control cohort with
-#' an extra active event gets its own column.
+#' set is the clean cells. The confounding component has one row per cell and
+#' active confounding event, and the design row of a cell is the sum of them.
+#' Its fit set is the cells before event 1.
 #' @noRd
 build_component_rows <- function(tab, p) {
   M <- 1L + length(p$cohortvar2)
@@ -285,12 +293,14 @@ build_component_rows <- function(tab, p) {
   # a cohort treated and confounded in the same period is tried under both components
   target[, target := !clean1 & G1 <= gp]
 
-  confound <- tab[activec == TRUE]
-  confound[, `:=`(component = "confound", event = 2L, gown = gconf, ghist = gconf, e = t - gp)]
-  active_dates <- lapply(2:M, function(d) {
-    confound[, ifelse(t >= get(paste0("G", d)) - a2, as.character(get(paste0("G", d))), "Inf")]
-  })
-  confound[, gactive := do.call(paste, c(active_dates, list(sep = "-")))]
+  confound <- rbindlist(lapply(2:M, function(d) {
+    r <- tab[t >= get(paste0("G", d)) - a2]
+    if (nrow(r) == 0) return(NULL)
+    r[, `:=`(component = "confound", event = as.integer(d), gown = as.character(get(paste0("G", d))),
+             e = get(paste0("e", d)))]
+    r[, `:=`(gactive = gown, ghist = gown)]
+    r
+  }))
   confound[, fit := cleanc]
   confound[, target := active1 & G1 >= gp]
 

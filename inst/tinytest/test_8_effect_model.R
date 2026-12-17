@@ -63,6 +63,32 @@ expect_equal(both[, is.na(att.x)], both[, is.na(att.y)],
 expect_true(both[!is.na(att.x), max(abs(att.x - att.y) / pmax(se.x, se.y))] < 4,
             info = "parallel formula is within noise of the preset on simulated data")
 
+# two confounding events, modeled one by one ----------------------------------
+
+per_event <- ~ 0 + factor(gvec):factor(event) + factor(event):factor(gown):factor(t)
+two_conf <- function(cohorts) make_double_dt(cohorts, TT = 7)
+run2 <- function(data, ...) run(data, result_type = "group_group_time", cohortvar2 = c("G2", "G3"), ...)
+
+dt_joint <- two_conf(list(c(5, 2, 3), c(Inf, 2, 3), c(Inf, 2, Inf), c(Inf, Inf, 3), c(Inf, Inf, Inf)))
+expect_equal(run2(dt_joint)[cohort1 == 5 & !is.na(att), att], rep(1, 3), tolerance = tol,
+             info = "two confounders: the preset recovers the effect of event 1")
+expect_equal(run2(dt_joint, effect_model = per_event)[cohort1 == 5 & !is.na(att), att], rep(1, 3), tolerance = tol,
+             info = "two confounders: the per-event formula recovers the effect of event 1")
+
+# confounding event 3 starts after the base period, so its level has no pre-period cell
+dt_late <- two_conf(list(c(4, 2, 5), c(Inf, 2, 5), c(Inf, 2, Inf), c(Inf, Inf, 5), c(Inf, Inf, Inf)))
+expect_equal(run2(dt_late)[cohort1 == 4 & !is.na(att), time], 4,
+             info = "a confounding event after the base period: the preset skips the cell")
+expect_equal(suppressWarnings(run2(dt_late, effect_model = per_event))[cohort1 == 4 & !is.na(att), time], 4,
+             info = "a confounding event after the base period: the formula finds the cell not estimable")
+
+# no cohort matches both confounding dates, and each event has a cohort of its own
+dt_split <- two_conf(list(c(5, 2, 3), c(Inf, 2, Inf), c(Inf, Inf, 3), c(Inf, Inf, Inf)))
+expect_equal(run2(dt_split, effect_model = per_event)[cohort1 == 5 & !is.na(att), att], rep(1, 3), tolerance = tol,
+             info = "two confounders: the per-event formula needs no cohort with both dates")
+expect_error(run2(dt_split), pattern = "no cell is estimable",
+             info = "the preset stops with a clear error when no cell has a control set")
+
 # polynomial known truth -------------------------------------------------------
 
 dt_poly <- make_double_dt(list(c(2, 5, Inf), c(2, Inf, Inf), c(3, Inf, Inf), c(Inf, Inf, Inf)), TT = 8,

@@ -118,6 +118,9 @@ get_es_scheme <- function(group_time, p){
   same <- group_time[, is.finite(G1) & G1 == gprime(G)]
   message_same_period(group_time[same, unique(G)], group_time)
   missing <- group_time[!valid & !same & is.finite(G1) & time >= G1 - p$anticipation]
+  if (!any(valid)) {
+    stop("no cell is estimable under the parallel treatment effects model.")
+  }
   es_group_time <- es_group_time[valid_ggt] #remove the ones without
   es_weight_list <- es_weight_list[valid_ggt]
 
@@ -228,6 +231,11 @@ get_es_ggt_weight <- function(ggt, group_time, p){
 
     base_period <- g1_val - 1 - p$anticipation
     if(base_period == t){return(NULL)}
+    # each confounding event has its own cohort level, so one that starts after the base period has no pre-period cell to give it
+    for(d in 2:M_val){
+      start_d <- gd(gg, d) - p$anticipation2
+      if(start_d <= t && start_d > base_period){return(NULL)}
+    }
     min_control_cohort <- ifelse(p$double_control_option == "never", Inf, max(t,base_period)+p$anticipation+1)
     min_conf_cohort <- max(t, base_period) + p$anticipation2 + 1
 
