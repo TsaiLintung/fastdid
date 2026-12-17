@@ -231,7 +231,7 @@ get_es_ggt_weight <- function(ggt, group_time, p){
 
     base_period <- g1_val - 1 - p$anticipation
     if(base_period == t){return(NULL)}
-    # each confounding event has its own cohort level, so one that starts after the base period has no pre-period cell to give it
+    # a confounding event that starts after the base period has its own level and no pre-period cell
     for(d in 2:M_val){
       start_d <- gd(gg, d) - p$anticipation2
       if(start_d <= t && start_d > base_period){return(NULL)}

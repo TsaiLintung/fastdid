@@ -149,10 +149,11 @@ inv3 <- unique(dt_m3[, .(unit, G, G2, G3)])
 keep3 <- inv3[, if(.N >= 2) .SD, by = .(G, G2, G3)][, unit]
 dt_m3 <- dt_m3[unit %in% keep3]
 
-expect_silent(
+# a confounding event after the base period of event 1 leaves the cell with no comparison
+expect_warning(
   fastdid(dt_m3, timevar = "time", cohortvar = "G", unitvar = "unit", outcomevar = "y",
           result_type = "group_time", cohortvar2 = c("G2", "G3")),
-  info = "M=3 basic run"
+  pattern = "no comparison", info = "M=3 basic run"
 )
 
 expect_silent(
@@ -161,22 +162,22 @@ expect_silent(
   info = "M=3 combined effect"
 )
 
-expect_silent(
+expect_warning(
   fastdid(dt_m3, timevar = "time", cohortvar = "G", unitvar = "unit", outcomevar = "y",
           result_type = "dynamic", cohortvar2 = c("G2", "G3")),
-  info = "M=3 dynamic"
+  pattern = "no comparison", info = "M=3 dynamic"
 )
 
-expect_silent(
+expect_warning(
   fastdid(dt_m3, timevar = "time", cohortvar = "G", unitvar = "unit", outcomevar = "y",
           result_type = "group_time", cohortvar2 = c("G2", "G3"), double_control_option = "never"),
-  info = "M=3 double never"
+  pattern = "no comparison", info = "M=3 double never"
 )
 
-expect_silent(
+expect_warning(
   fastdid(dt_m3, timevar = "time", cohortvar = "G", unitvar = "unit", outcomevar = "y",
           result_type = "group_group_time", cohortvar2 = c("G2", "G3")),
-  info = "M=3 group_group_time"
+  pattern = "no comparison", info = "M=3 group_group_time"
 )
 res_m3_ggt <- fastdid(dt_m3, timevar = "time", cohortvar = "G", unitvar = "unit", outcomevar = "y",
                       result_type = "group_group_time", cohortvar2 = c("G2", "G3"))

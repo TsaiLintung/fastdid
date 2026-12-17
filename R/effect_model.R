@@ -296,10 +296,10 @@ build_component_rows <- function(tab, p) {
   confound <- rbindlist(lapply(2:M, function(d) {
     r <- tab[t >= get(paste0("G", d)) - a2]
     if (nrow(r) == 0) return(NULL)
-    r[, `:=`(component = "confound", event = as.integer(d), gown = as.character(get(paste0("G", d))),
-             e = get(paste0("e", d)))]
+    r[, `:=`(component = "confound", event = as.integer(d),
+             gown = as.character(get(paste0("G", d))), e = get(paste0("e", d)))]
     r[, `:=`(gactive = gown, ghist = gown)]
-    r
+    return(r)
   }))
   confound[, fit := cleanc]
   confound[, target := active1 & G1 >= gp]
