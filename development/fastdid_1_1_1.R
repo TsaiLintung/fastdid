@@ -1,5 +1,5 @@
-#2026-12-16
-message('loading fastdid source ver. ver: 1.1.1 date: 2026-12-16')
+#2026-12-17
+message('loading fastdid source ver. ver: 1.1.1 date: 2026-12-17')
 require(data.table);
  require(stringr);
  require(BMisc);
@@ -771,6 +771,7 @@ get_effect_scheme <- function(cells, att, fs, p) {
       if (nrow(tr) == 0) next
       # a component with no clean cell identifies nothing
       if (!any(fit_long)) {
+        tr <- tr[!duplicated(cell)]
         tr[, `:=`(estimable = FALSE, leverage = NA_real_, e_gap = NA_real_, dval = NA_real_,
                   xsign = NA_real_)]
         if (comp == "confound") tr[, `:=`(event = 1L, e = e1)]
@@ -796,6 +797,14 @@ get_effect_scheme <- function(cells, att, fs, p) {
       tr <- merge(tr, own_max, by = c("G", "event"), all.x = TRUE, sort = FALSE)
       tr[, e_gap := pmax(e - emax, 0)]
       Xt <- Xc[match(tr[, lid], lr[, lid]), , drop = FALSE]
+      if (comp == "confound") { # the confounding effect of a cell is the sum of its event rows
+        tr[, e_gap := max(e_gap), by = cell]
+        tr_cells <- unique(tr[, cell])
+        St <- Matrix::sparseMatrix(i = match(tr[, cell], tr_cells), j = seq_len(nrow(tr)), x = 1,
+                                   dims = c(length(tr_cells), nrow(tr)))
+        Xt <- St %*% Xt
+        tr <- tr[!duplicated(cell)]
+      }
       if (comp == "state") { # the marginal effect of event k is the state after it minus the state before it
         prev <- match(tr[, lid_prev], lr[, lid])
         has_prev <- !is.na(prev)
@@ -980,10 +989,9 @@ set_switch_features <- function(r, k, p) {
 #' One row per cell and modeled component, for the separate fit.
 #'
 #' The target component has one row per cell where event 1 is active. Its fit
-#' set is the clean cells. The confounding component has one row per cell where
-#' a confounding event is active. Its fit set is the cells before event 1.
-#' `gactive` is the confounding profile active at `t`, so a control cohort with
-#' an extra active event gets its own column.
+#' set is the clean cells. The confounding component has one row per cell and
+#' active confounding event, and the design row of a cell is the sum of them.
+#' Its fit set is the cells before event 1.
 #' @noRd
 build_component_rows <- function(tab, p) {
   M <- 1L + length(p$cohortvar2)
@@ -996,12 +1004,14 @@ build_component_rows <- function(tab, p) {
   # a cohort treated and confounded in the same period is tried under both components
   target[, target := !clean1 & G1 <= gp]
 
-  confound <- tab[activec == TRUE]
-  confound[, `:=`(component = "confound", event = 2L, gown = gconf, ghist = gconf, e = t - gp)]
-  active_dates <- lapply(2:M, function(d) {
-    confound[, ifelse(t >= get(paste0("G", d)) - a2, as.character(get(paste0("G", d))), "Inf")]
-  })
-  confound[, gactive := do.call(paste, c(active_dates, list(sep = "-")))]
+  confound <- rbindlist(lapply(2:M, function(d) {
+    r <- tab[t >= get(paste0("G", d)) - a2]
+    if (nrow(r) == 0) return(NULL)
+    r[, `:=`(component = "confound", event = as.integer(d),
+             gown = as.character(get(paste0("G", d))), e = get(paste0("e", d)))]
+    r[, `:=`(gactive = gown, ghist = gown)]
+    return(r)
+  }))
   confound[, fit := cleanc]
   confound[, target := active1 & G1 >= gp]
 
@@ -2072,15 +2082,15 @@ get_covvars <- function(base_period, t, aux, p){
 #'     \item{`gvec`}{the cohort vector, as the string `"g1-g2-...-gM"`}
 #'     \item{`t`}{the period}
 #'     \item{`G1`, ..., `GM`, `e1`, ..., `eM`}{the date and the event time of each event}
-#'     \item{`event`}{the modeled event: 1 for the target, 2 for the confounding bundle, k in the stacked fits}
-#'     \item{`gown`}{the date of the modeled event (the confounding profile for the bundle)}
+#'     \item{`event`}{the modeled event: 1 for the target, d for confounding event d in the separate fit, k in the stacked fits}
+#'     \item{`gown`}{the date of the modeled event}
 #'     \item{`gactive`}{the dates of the modeled events that are active at `t`}
 #'     \item{`ghist`}{the cohort vector truncated at the modeled event}
 #'     \item{`e`}{the event time of the modeled event}
 #'     \item{`level`, `level_prev`}{in the ordered and the state fit: the level of the treatment after the modeled switch and before it. Without `event_level` the level is the parity of the switch, the status of an on-and-off treatment}
 #'     \item{`nact`, `status`}{in the state fit: the number of active events, and the status (1 when the level is not zero, the "on" state of an on-and-off treatment)}
 #'   }
-#' The model `~ factor(gvec) + factor(gactive):factor(t)` is the parallel treatment effects assumption of `"parallel"`, fit on every clean cell at once. `~ factor(gvec) + poly(e, 2)` is a quadratic profile in event time with a cohort level. With `effect_fit = "separate"`, the target component is modeled for cohorts treated before they are confounded, and the confounding component for cohorts confounded before they are treated; the reported effect is the pure effect in the first case and the interacted effect in the second. With `effect_fit = "joint"` or `"ordered"`, each event block models the marginal effect of that event given the events before it, the design row of a cell is the sum over its active events, and a formula can share parameters across events, for example `~ 0 + factor(gvec):factor(event) + factor(e)`. Use `~ 0 + ...` in a stacked fit, because an intercept counts once per active event. An on-and-off treatment is the ordered case with alternating switches: `effect_fit = "state"` with `~ 0 + factor(status):factor(e)` gives one profile in time since the switch for the on state and one for the off state, and the reported effect of switch k is the change of state that it causes. `result_type = "dynamic_event"` averages the effect of every event at each event time, with cohort-size weights. The weights of the fit are treated as fixed in the influence function. In a stacked fit (`effect_fit = "state"` or `"ordered"`), the influence of the cohort shares in the aggregation is taken from the fitted cells, so the standard error assumes the model: under a cohort-level misspecification the point estimate stays unbiased when the columns of the model span the indicator of the fit cells (the fit is then a weighted projection), but the standard error can understate. `double_control_option` and `control_option = "notyet"` do not restrict the fit set of a formula. With `full = TRUE`, `effect_diag` returns the weight of every first-stage cell in every reported cell, the estimability of every candidate cell, the fit residuals, and an over-identification test on the bins of `exper$overid_by`. The weights are an object of class `fastdid_effect_weight`, and `as.matrix()` gives the dense matrix.
+#' The model `~ factor(gvec) + factor(gactive):factor(t)` is the parallel treatment effects assumption of `"parallel"`, fit on every clean cell at once. `~ factor(gvec) + poly(e, 2)` is a quadratic profile in event time with a cohort level. With `effect_fit = "separate"`, the target component is modeled for cohorts treated before they are confounded, and the confounding component for cohorts confounded before they are treated, as the sum of one row per active confounding event, so use `~ 0 + factor(gvec):factor(event) + factor(event):factor(gown):factor(t)` for one level and one trend per event; the reported effect is the pure effect in the first case and the interacted effect in the second. With `effect_fit = "joint"` or `"ordered"`, each event block models the marginal effect of that event given the events before it, the design row of a cell is the sum over its active events, and a formula can share parameters across events, for example `~ 0 + factor(gvec):factor(event) + factor(e)`. Use `~ 0 + ...` in a stacked fit, because an intercept counts once per active event. An on-and-off treatment is the ordered case with alternating switches: `effect_fit = "state"` with `~ 0 + factor(status):factor(e)` gives one profile in time since the switch for the on state and one for the off state, and the reported effect of switch k is the change of state that it causes. `result_type = "dynamic_event"` averages the effect of every event at each event time, with cohort-size weights. The weights of the fit are treated as fixed in the influence function. In a stacked fit (`effect_fit = "state"` or `"ordered"`), the influence of the cohort shares in the aggregation is taken from the fitted cells, so the standard error assumes the model: under a cohort-level misspecification the point estimate stays unbiased when the columns of the model span the indicator of the fit cells (the fit is then a weighted projection), but the standard error can understate. `double_control_option` and `control_option = "notyet"` do not restrict the fit set of a formula. With `full = TRUE`, `effect_diag` returns the weight of every first-stage cell in every reported cell, the estimability of every candidate cell, the fit residuals, and an over-identification test on the bins of `exper$overid_by`. The weights are an object of class `fastdid_effect_weight`, and `as.matrix()` gives the dense matrix.
 #'
 #' @examples
 #' # simulated data
@@ -3051,6 +3061,9 @@ get_es_scheme <- function(group_time, p){
   same <- group_time[, is.finite(G1) & G1 == gprime(G)]
   message_same_period(group_time[same, unique(G)], group_time)
   missing <- group_time[!valid & !same & is.finite(G1) & time >= G1 - p$anticipation]
+  if (!any(valid)) {
+    stop("no cell is estimable under the parallel treatment effects model.")
+  }
   es_group_time <- es_group_time[valid_ggt] #remove the ones without
   es_weight_list <- es_weight_list[valid_ggt]
 
@@ -3161,6 +3174,11 @@ get_es_ggt_weight <- function(ggt, group_time, p){
 
     base_period <- g1_val - 1 - p$anticipation
     if(base_period == t){return(NULL)}
+    # a confounding event that starts after the base period has its own level and no pre-period cell
+    for(d in 2:M_val){
+      start_d <- gd(gg, d) - p$anticipation2
+      if(start_d <= t && start_d > base_period){return(NULL)}
+    }
     min_control_cohort <- ifelse(p$double_control_option == "never", Inf, max(t,base_period)+p$anticipation+1)
     min_conf_cohort <- max(t, base_period) + p$anticipation2 + 1
 

@@ -139,3 +139,17 @@ Decisions with their reasons, and traps to avoid.
    first event and a confounding event in the same period is out of every
    summary by rule, with a count in a message. Before, a summary left such a
    cohort out with no message.
+17. **Each confounding event has its own model.** (2026-12-17, the user.) In
+   the separate fit, the confounding component has one row for each active
+   confounding event (`event` is `d`, `gown` is `G_d`), and the design row of
+   a cell is their sum. The old component was one bundle with the profile of
+   the active confounders, a joint effect that has no use. The parallel
+   preset (Case 3 of `get_es_ggt_weight()`) skips a cell where a confounding
+   event starts after the base period and by `t`, because its cohort level
+   has no pre-period cell. With one confounding event, nothing changes. If
+   no cell is valid, the preset stops with "no cell is estimable", as the
+   formula path does. Trap: with two or more confounding events, a formula
+   with a plain `factor(gvec)` counts the cohort level once for each active
+   event. Use `factor(gvec):factor(event)`, as the roxygen of `fastdid()`
+   says. `inst/tinytest/test_8_effect_model.R` checks three designs with two
+   confounding events.
